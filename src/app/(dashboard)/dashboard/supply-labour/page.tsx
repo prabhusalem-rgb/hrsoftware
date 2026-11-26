@@ -310,6 +310,8 @@ export default function SupplyLabourPage() {
           status: agencyFormData.status,
         });
         toast.success(`Added agency "${agencyFormData.name}" successfully`);
+        // Auto-select this newly created agency in worker form if open
+        setFormData(prev => ({ ...prev, supplier_name: agencyFormData.name.trim() }));
       }
       setIsAgencyModalOpen(false);
       await loadData();
@@ -388,6 +390,18 @@ export default function SupplyLabourPage() {
     link.click();
     document.body.removeChild(link);
   };
+
+  // Distinct supplier list combined from agencies and workers
+  const allSupplierOptions = useMemo(() => {
+    const set = new Set<string>();
+    agencies.forEach(a => {
+      if (a.name) set.add(a.name.trim());
+    });
+    suppliers.forEach(s => {
+      if (s) set.add(s.trim());
+    });
+    return Array.from(set).sort();
+  }, [agencies, suppliers]);
 
   // Filtered workers
   const filteredWorkers = useMemo(() => {
@@ -605,8 +619,10 @@ export default function SupplyLabourPage() {
 
                 <div className="w-full md:w-56">
                   <Select value={selectedSupplier} onValueChange={(val) => setSelectedSupplier(val || 'all')}>
-                    <SelectTrigger className="h-10 rounded-xl">
-                      <SelectValue placeholder="Filter by Supplier" />
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue placeholder="Filter by Supplier">
+                        {selectedSupplier === 'all' ? 'All Suppliers' : selectedSupplier}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Suppliers</SelectItem>
@@ -619,8 +635,10 @@ export default function SupplyLabourPage() {
 
                 <div className="w-full md:w-40">
                   <Select value={selectedStatus} onValueChange={(val) => setSelectedStatus(val || 'all')}>
-                    <SelectTrigger className="h-10 rounded-xl">
-                      <SelectValue placeholder="Status" />
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue placeholder="Status">
+                        {selectedStatus === 'all' ? 'All Statuses' : selectedStatus === 'active' ? 'Active' : 'Inactive / Ended'}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Statuses</SelectItem>
@@ -845,8 +863,10 @@ export default function SupplyLabourPage() {
 
                 <div className="w-full md:w-48">
                   <Select value={agencyStatusFilter} onValueChange={(val: any) => setAgencyStatusFilter(val || 'all')}>
-                    <SelectTrigger className="h-10 rounded-xl">
-                      <SelectValue placeholder="Status" />
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue placeholder="Status">
+                        {agencyStatusFilter === 'all' ? 'All Agencies' : agencyStatusFilter === 'active' ? 'Active Only' : 'Inactive Only'}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Agencies</SelectItem>
@@ -1111,9 +1131,7 @@ export default function SupplyLabourPage() {
                     </Label>
                     <button
                       type="button"
-                      onClick={() => {
-                        setIsAgencyModalOpen(true);
-                      }}
+                      onClick={handleOpenCreateAgency}
                       className="text-[11px] text-purple-600 hover:text-purple-700 font-bold flex items-center gap-0.5"
                     >
                       <Plus className="w-3 h-3" /> New Agency
@@ -1123,16 +1141,21 @@ export default function SupplyLabourPage() {
                     value={formData.supplier_name || '__none__'}
                     onValueChange={(val: string | null) => setFormData({ ...formData, supplier_name: (!val || val === '__none__') ? '' : val })}
                   >
-                    <SelectTrigger className="rounded-xl h-10">
-                      <SelectValue placeholder="Select or type agency..." />
+                    <SelectTrigger className="rounded-xl h-10 w-full">
+                      <SelectValue placeholder="Select supplier agency...">
+                        {formData.supplier_name ? formData.supplier_name : 'Direct / Independent (No Agency)'}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__none__">Direct / Independent (No Agency)</SelectItem>
-                      {agencies.map(a => (
-                        <SelectItem key={a.id} value={a.name}>
-                          {a.name} {a.status === 'inactive' ? '(Inactive)' : ''}
-                        </SelectItem>
-                      ))}
+                      {allSupplierOptions.map(name => {
+                        const agency = agencies.find(a => a.name.toLowerCase() === name.toLowerCase());
+                        return (
+                          <SelectItem key={name} value={name}>
+                            {name} {agency && agency.status === 'inactive' ? '(Inactive)' : ''}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                 </div>
@@ -1182,10 +1205,12 @@ export default function SupplyLabourPage() {
                   <Label className="text-xs font-bold text-slate-700">Status</Label>
                   <Select
                     value={formData.status}
-                    onValueChange={(val) => setFormData({ ...formData, status: (val as 'active' | 'terminated') || 'active' })}
+                    onValueChange={(val: string | null) => setFormData({ ...formData, status: (val as 'active' | 'terminated') || 'active' })}
                   >
-                    <SelectTrigger className="h-10 rounded-xl">
-                      <SelectValue />
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue>
+                        {formData.status === 'active' ? 'Active (Available on Timesheets)' : 'Inactive / Terminated'}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="active">Active (Available on Timesheets)</SelectItem>
@@ -1274,8 +1299,10 @@ export default function SupplyLabourPage() {
                     value={agencyFormData.status}
                     onValueChange={(val: any) => setAgencyFormData({ ...agencyFormData, status: val || 'active' })}
                   >
-                    <SelectTrigger className="h-10 rounded-xl">
-                      <SelectValue />
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue>
+                        {agencyFormData.status === 'active' ? 'Active' : 'Inactive'}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="active">Active</SelectItem>
