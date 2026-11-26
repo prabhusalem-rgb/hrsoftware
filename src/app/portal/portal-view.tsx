@@ -1026,7 +1026,7 @@ export function PortalView({
                   </div>
                   <div className="flex items-center justify-between p-2 rounded-xl bg-rose-50 text-rose-900 font-medium">
                     <span>Days 71 to 182:</span>
-                    <strong className="font-bold">25% Gross Wage</strong>
+                    <strong className="font-bold">35% Gross Wage</strong>
                   </div>
                 </div>
 

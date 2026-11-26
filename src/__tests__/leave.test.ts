@@ -7,6 +7,8 @@ import {
   calculateLeaveDays,
   calculateLeaveEncashmentValue,
 } from '@/lib/calculations/leave';
+import { checkLeaveEligibility } from '@/lib/leave-eligibility';
+import { Employee, LeaveType } from '@/types';
 
 describe('Leave Calculations', () => {
   describe('calculateAnnualLeaveEntitlement', () => {
@@ -266,6 +268,58 @@ describe('Leave Calculations', () => {
     it('should return 0 for invalid salary', () => {
       const invalidEmployee = { nationality: 'OMANI', category: 'OMANI_INDIRECT_STAFF', gross_salary: 0 };
       expect(calculateLeaveEncashmentValue(invalidEmployee, 10)).toBe(0);
+    });
+  });
+
+  describe('checkLeaveEligibility (Royal Decree 53/2023)', () => {
+    const maleMuslim: Partial<Employee> = { id: '1', gender: 'male', religion: 'muslim' };
+    const femaleMuslim: Partial<Employee> = { id: '2', gender: 'female', religion: 'muslim' };
+    const femaleNonMuslim: Partial<Employee> = { id: '3', gender: 'female', religion: 'non-muslim' };
+    const maleNonMuslim: Partial<Employee> = { id: '4', gender: 'male', religion: 'non-muslim' };
+
+    const maternityType: Partial<LeaveType> = { name: 'Maternity Leave', max_days: 98 };
+    const paternityType: Partial<LeaveType> = { name: 'Paternity Leave', max_days: 7 };
+    const childcareType: Partial<LeaveType> = { name: 'Childcare Unpaid Leave', max_days: 365 };
+    const iddahMuslimType: Partial<LeaveType> = { name: 'Iddah Leave (Muslim Widow)', max_days: 130 };
+    const iddahNonMuslimType: Partial<LeaveType> = { name: 'Iddah Leave (Non-Muslim Widow)', max_days: 14 };
+    const hajjType: Partial<LeaveType> = { name: 'Hajj Leave', max_days: 15 };
+    const annualType: Partial<LeaveType> = { name: 'Annual Leave', max_days: 30 };
+
+    it('should validate Maternity Leave eligibility', () => {
+      expect(checkLeaveEligibility(femaleMuslim as Employee, maternityType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(maleMuslim as Employee, maternityType as LeaveType).eligible).toBe(false);
+    });
+
+    it('should validate Paternity Leave eligibility', () => {
+      expect(checkLeaveEligibility(maleMuslim as Employee, paternityType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(femaleMuslim as Employee, paternityType as LeaveType).eligible).toBe(false);
+    });
+
+    it('should validate Childcare Unpaid Leave eligibility (Article 83)', () => {
+      expect(checkLeaveEligibility(femaleMuslim as Employee, childcareType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(maleMuslim as Employee, childcareType as LeaveType).eligible).toBe(false);
+    });
+
+    it('should validate Iddah Leave for Muslim Widow (Article 84 Item 8)', () => {
+      expect(checkLeaveEligibility(femaleMuslim as Employee, iddahMuslimType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(femaleNonMuslim as Employee, iddahMuslimType as LeaveType).eligible).toBe(false);
+      expect(checkLeaveEligibility(maleMuslim as Employee, iddahMuslimType as LeaveType).eligible).toBe(false);
+    });
+
+    it('should validate Iddah Leave for Non-Muslim Widow (Article 84 Item 8)', () => {
+      expect(checkLeaveEligibility(femaleNonMuslim as Employee, iddahNonMuslimType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(femaleMuslim as Employee, iddahNonMuslimType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(maleNonMuslim as Employee, iddahNonMuslimType as LeaveType).eligible).toBe(false);
+    });
+
+    it('should validate Hajj Leave eligibility', () => {
+      expect(checkLeaveEligibility(femaleMuslim as Employee, hajjType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(femaleNonMuslim as Employee, hajjType as LeaveType).eligible).toBe(false);
+    });
+
+    it('should allow general leaves for all employees', () => {
+      expect(checkLeaveEligibility(maleMuslim as Employee, annualType as LeaveType).eligible).toBe(true);
+      expect(checkLeaveEligibility(femaleNonMuslim as Employee, annualType as LeaveType).eligible).toBe(true);
     });
   });
 });

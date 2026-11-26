@@ -19,14 +19,18 @@ VALUES (
 -- Default leave types for the sample company (RD 53/2023 Compliant)
 INSERT INTO leave_types (company_id, name, is_paid, max_days, carry_forward_max, payment_tiers) VALUES
   ('00000000-0000-0000-0000-000000000001', 'Annual Leave', TRUE, 30, 30, '[]'::jsonb),
-  ('00000000-0000-0000-0000-000000000001', 'Sick Leave', TRUE, 182, 0, '[{"min_day": 1, "max_day": 21, "percentage": 1.0}, {"min_day": 22, "max_day": 35, "percentage": 0.75}, {"min_day": 36, "max_day": 70, "percentage": 0.5}, {"min_day": 71, "max_day": 182, "percentage": 0.25}]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Sick Leave', TRUE, 182, 0, '[{"min_day": 1, "max_day": 21, "percentage": 1.0}, {"min_day": 22, "max_day": 35, "percentage": 0.75}, {"min_day": 36, "max_day": 70, "percentage": 0.5}, {"min_day": 71, "max_day": 182, "percentage": 0.35}]'::jsonb),
   ('00000000-0000-0000-0000-000000000001', 'Maternity Leave', TRUE, 98, 0, '[]'::jsonb),
   ('00000000-0000-0000-0000-000000000001', 'Paternity Leave', TRUE, 7, 0, '[]'::jsonb),
   ('00000000-0000-0000-0000-000000000001', 'Marriage Leave', TRUE, 3, 0, '[]'::jsonb),
   ('00000000-0000-0000-0000-000000000001', 'Hajj Leave', TRUE, 15, 0, '[]'::jsonb),
-  ('00000000-0000-0000-0000-000000000001', 'Compassionate (Spouse/Child/Parent)', TRUE, 3, 0, '[]'::jsonb),
-  ('00000000-0000-0000-0000-000000000001', 'Compassionate (Sibling/Grandparent)', TRUE, 2, 0, '[]'::jsonb),
-  ('00000000-0000-0000-0000-000000000001', 'Compassionate (Uncle/Aunt)', TRUE, 1, 0, '[]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Compassionate (Spouse/Child)', TRUE, 10, 0, '[]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Compassionate (Sibling/Grandparent)', TRUE, 3, 0, '[]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Compassionate (Uncle/Aunt)', TRUE, 2, 0, '[]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Iddah Leave (Muslim Widow)', TRUE, 130, 0, '[]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Iddah Leave (Non-Muslim Widow)', TRUE, 14, 0, '[]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Patient Accompanying Leave', TRUE, 15, 0, '[]'::jsonb),
+  ('00000000-0000-0000-0000-000000000001', 'Childcare Unpaid Leave', FALSE, 365, 0, '[]'::jsonb),
   ('00000000-0000-0000-0000-000000000001', 'Examination Leave', TRUE, 15, 0, '[]'::jsonb),
   ('00000000-0000-0000-0000-000000000001', 'Emergency Leave', TRUE, 6, 0, '[]'::jsonb),
   ('00000000-0000-0000-0000-000000000001', 'Unpaid Leave', FALSE, 90, 0, '[]'::jsonb);

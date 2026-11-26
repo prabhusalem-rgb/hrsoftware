@@ -423,20 +423,56 @@ export function useLeaveMutations(companyId: string) {
             { min_day: 1, max_day: 21, percentage: 1.0 },
             { min_day: 22, max_day: 35, percentage: 0.75 },
             { min_day: 36, max_day: 70, percentage: 0.5 },
-            { min_day: 71, max_day: 182, percentage: 0.25 }
+            { min_day: 71, max_day: 182, percentage: 0.35 }
           ]
         },
         { name: 'Maternity Leave', is_paid: true, max_days: 98, carry_forward_max: 0, payment_tiers: [] },
         { name: 'Paternity Leave', is_paid: true, max_days: 7, carry_forward_max: 0, payment_tiers: [] },
         { name: 'Marriage Leave', is_paid: true, max_days: 3, carry_forward_max: 0, payment_tiers: [] },
         { name: 'Hajj Leave', is_paid: true, max_days: 15, carry_forward_max: 0, payment_tiers: [] },
-        { name: 'Compassionate (Spouse/Child)', is_paid: true, max_days: 3, carry_forward_max: 0, payment_tiers: [] },
-        { name: 'Compassionate (Sibling/Grandparent)', is_paid: true, max_days: 2, carry_forward_max: 0, payment_tiers: [] },
-        { name: 'Compassionate (Uncle/Aunt)', is_paid: true, max_days: 1, carry_forward_max: 0, payment_tiers: [] },
+        { name: 'Compassionate (Spouse/Child)', is_paid: true, max_days: 10, carry_forward_max: 0, payment_tiers: [] },
+        { name: 'Compassionate (Sibling/Grandparent)', is_paid: true, max_days: 3, carry_forward_max: 0, payment_tiers: [] },
+        { name: 'Compassionate (Uncle/Aunt)', is_paid: true, max_days: 2, carry_forward_max: 0, payment_tiers: [] },
+        { name: 'Iddah Leave (Muslim Widow)', is_paid: true, max_days: 130, carry_forward_max: 0, payment_tiers: [] },
+        { name: 'Iddah Leave (Non-Muslim Widow)', is_paid: true, max_days: 14, carry_forward_max: 0, payment_tiers: [] },
+        { name: 'Patient Accompanying Leave', is_paid: true, max_days: 15, carry_forward_max: 0, payment_tiers: [] },
+        { name: 'Childcare Unpaid Leave', is_paid: false, max_days: 365, carry_forward_max: 0, payment_tiers: [] },
         { name: 'Examination Leave', is_paid: true, max_days: 15, carry_forward_max: 0, payment_tiers: [] },
         { name: 'Emergency Leave', is_paid: true, max_days: 6, carry_forward_max: 0, payment_tiers: [] },
         { name: 'Unpaid Leave', is_paid: false, max_days: 90, carry_forward_max: 0, payment_tiers: [] },
       ];
+
+      // Update existing leave types to ensure statutory limits and tiers align with RD 53/2023
+      await supabase
+        .from('leave_types')
+        .update({ max_days: 10 })
+        .eq('company_id', companyId)
+        .ilike('name', '%Spouse%');
+
+      await supabase
+        .from('leave_types')
+        .update({ max_days: 3 })
+        .eq('company_id', companyId)
+        .ilike('name', '%Sibling%');
+
+      await supabase
+        .from('leave_types')
+        .update({ max_days: 2 })
+        .eq('company_id', companyId)
+        .ilike('name', '%Uncle%');
+
+      await supabase
+        .from('leave_types')
+        .update({
+          payment_tiers: [
+            { min_day: 1, max_day: 21, percentage: 1.0 },
+            { min_day: 22, max_day: 35, percentage: 0.75 },
+            { min_day: 36, max_day: 70, percentage: 0.5 },
+            { min_day: 71, max_day: 182, percentage: 0.35 }
+          ]
+        })
+        .eq('company_id', companyId)
+        .ilike('name', 'Sick Leave%');
 
       const { data: existingTypes } = await supabase
         .from('leave_types')
