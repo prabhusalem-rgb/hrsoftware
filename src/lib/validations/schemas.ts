@@ -449,3 +449,19 @@ export const supplyLabourSchema = z.object({
 
 export type SupplyLabourInput = z.input<typeof supplyLabourSchema>;
 export type SupplyLabourFormData = z.infer<typeof supplyLabourSchema>;
+
+// Supplier Agency validation schema
+export const supplierAgencySchema = z.object({
+  company_id: z.string().uuid('Invalid company ID'),
+  name: z.string().min(2, 'Agency name must be at least 2 characters'),
+  cr_number: z.string().optional().default(''),
+  contact_person: z.string().optional().default(''),
+  contact_phone: z.string().optional().default(''),
+  contact_email: z.string().email('Invalid email address').optional().or(z.literal('')).default(''),
+  address: z.string().optional().default(''),
+  notes: z.string().optional().default(''),
+  status: z.enum(['active', 'inactive']).optional().default('active'),
+});
+
+export type SupplierAgencyInput = z.input<typeof supplierAgencySchema>;
+export type SupplierAgencyFormData = z.infer<typeof supplierAgencySchema>;

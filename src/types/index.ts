@@ -120,6 +120,23 @@ export interface Employee {
   company?: Company;
 }
 
+// --- Supply Labour ---
+export interface SupplierAgency {
+  id: string;
+  company_id: string;
+  name: string;
+  cr_number?: string;
+  contact_person?: string;
+  contact_phone?: string;
+  contact_email?: string;
+  address?: string;
+  notes?: string;
+  status: 'active' | 'inactive';
+  created_at?: string;
+  updated_at?: string;
+  worker_count?: number;
+}
+
 // --- Leave ---
 export interface LeaveType {
   id: string;

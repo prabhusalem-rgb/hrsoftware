@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateWPSSIF } from '@/lib/calculations/wps';
-import { supplyLabourSchema } from '@/lib/validations/schemas';
-import type { Employee, Company, PayrollItem } from '@/types';
+import { supplyLabourSchema, supplierAgencySchema } from '@/lib/validations/schemas';
+import type { Employee, Company, PayrollItem, SupplierAgency } from '@/types';
 
 describe('Supply Labour Module Tests', () => {
   const mockCompany: Company = {
@@ -220,6 +220,68 @@ describe('Supply Labour Module Tests', () => {
       };
 
       const result = supplyLabourSchema.safeParse(invalidData);
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe('Supplier Agency Validation & Management', () => {
+    it('validates a complete supplier agency record', () => {
+      const validAgency = {
+        company_id: '1c808c5c-0ace-46af-8fb5-323a5e1d8061',
+        name: 'Al Manahil Manpower Services LLC',
+        cr_number: '1234567',
+        contact_person: 'Said Al Harthy',
+        contact_phone: '+968 91112222',
+        contact_email: 'contact@almanahil.om',
+        address: 'Al Khuwair, Muscat',
+        notes: 'Payment net 30 days',
+        status: 'active' as const,
+      };
+
+      const result = supplierAgencySchema.safeParse(validAgency);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.name).toBe('Al Manahil Manpower Services LLC');
+        expect(result.data.cr_number).toBe('1234567');
+        expect(result.data.status).toBe('active');
+      }
+    });
+
+    it('defaults optional fields properly for minimal agency record', () => {
+      const minimalAgency = {
+        company_id: '1c808c5c-0ace-46af-8fb5-323a5e1d8061',
+        name: 'Apex Manpower LLC',
+      };
+
+      const result = supplierAgencySchema.safeParse(minimalAgency);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.name).toBe('Apex Manpower LLC');
+        expect(result.data.status).toBe('active');
+        expect(result.data.cr_number).toBe('');
+        expect(result.data.contact_person).toBe('');
+        expect(result.data.contact_email).toBe('');
+      }
+    });
+
+    it('rejects invalid email addresses in supplier agency record', () => {
+      const invalidEmailAgency = {
+        company_id: '1c808c5c-0ace-46af-8fb5-323a5e1d8061',
+        name: 'Apex Manpower LLC',
+        contact_email: 'not-an-email',
+      };
+
+      const result = supplierAgencySchema.safeParse(invalidEmailAgency);
+      expect(result.success).toBe(false);
+    });
+
+    it('rejects blank agency name', () => {
+      const blankNameAgency = {
+        company_id: '1c808c5c-0ace-46af-8fb5-323a5e1d8061',
+        name: '',
+      };
+
+      const result = supplierAgencySchema.safeParse(blankNameAgency);
       expect(result.success).toBe(false);
     });
   });
