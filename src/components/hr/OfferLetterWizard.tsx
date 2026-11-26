@@ -464,7 +464,7 @@ export function OfferLetterWizard({ isOpen, onClose, onCreate }: OfferLetterWiza
                         <p className="text-[10px] font-black uppercase opacity-40">Monthly Cumulative Gross</p>
                         <Badge className="bg-primary text-white border-0 font-black px-4 italic">OMR</Badge>
                       </div>
-                      <p className="text-3xl font-black italic tracking-tighter">{(form.basic_salary + form.housing_allowance + form.transport_allowance).toFixed(3)}</p>
+                      <p className="text-3xl font-black italic tracking-tighter">{(form.basic_salary + form.housing_allowance + form.transport_allowance + form.other_allowance).toFixed(3)}</p>
                     </div>
                  </div>
                )}
