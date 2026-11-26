@@ -87,8 +87,8 @@ export function OfferLetterWizard({ isOpen, onClose, onCreate }: OfferLetterWiza
     passport_no: 'PASSPORT-001',
     designation: 'Engineer',
     basic_salary: 500,
-    housing_allowance: 150,
-    transport_allowance: 50,
+    housing_allowance: 0,
+    transport_allowance: 0,
     other_allowance: 0,
     probation_period: '3 Months',
     notice_period: '30 Days',
@@ -111,8 +111,8 @@ export function OfferLetterWizard({ isOpen, onClose, onCreate }: OfferLetterWiza
         passport_no: 'PASSPORT-001',
         designation: 'Engineer',
         basic_salary: 500,
-        housing_allowance: 150,
-        transport_allowance: 50,
+        housing_allowance: 0,
+        transport_allowance: 0,
         other_allowance: 0,
         probation_period: '3 Months',
         notice_period: '30 Days',
@@ -447,15 +447,7 @@ export function OfferLetterWizard({ isOpen, onClose, onCreate }: OfferLetterWiza
                         <Input type="text" inputMode="decimal" value={form.basic_salary === 0 ? '' : String(form.basic_salary)} onChange={e => handleNumberChange('basic_salary', e.target.value)} onFocus={handleNumberInputFocus} onClick={handleNumberInputClick} className="h-12 rounded-2xl border-2 font-mono font-black" />
                       </div>
                       <div className="space-y-2">
-                        <Label className="text-[10px] font-black uppercase text-slate-400">Housing Allowance</Label>
-                        <Input type="text" inputMode="decimal" value={form.housing_allowance === 0 ? '' : String(form.housing_allowance)} onChange={e => handleNumberChange('housing_allowance', e.target.value)} onFocus={handleNumberInputFocus} onClick={handleNumberInputClick} className="h-12 rounded-2xl border-2 font-mono" />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-[10px] font-black uppercase text-slate-400">Transport Allocation</Label>
-                        <Input type="text" inputMode="decimal" value={form.transport_allowance === 0 ? '' : String(form.transport_allowance)} onChange={e => handleNumberChange('transport_allowance', e.target.value)} onFocus={handleNumberInputFocus} onClick={handleNumberInputClick} className="h-12 rounded-2xl border-2 font-mono" />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-[10px] font-black uppercase text-slate-400">Other Benefits</Label>
+                        <Label className="text-[10px] font-black uppercase text-slate-400">Other Allowance</Label>
                         <Input type="text" inputMode="decimal" value={form.other_allowance === 0 ? '' : String(form.other_allowance)} onChange={e => handleNumberChange('other_allowance', e.target.value)} onFocus={handleNumberInputFocus} onClick={handleNumberInputClick} className="h-12 rounded-2xl border-2 font-mono" />
                       </div>
                     </div>
@@ -464,7 +456,7 @@ export function OfferLetterWizard({ isOpen, onClose, onCreate }: OfferLetterWiza
                         <p className="text-[10px] font-black uppercase opacity-40">Monthly Cumulative Gross</p>
                         <Badge className="bg-primary text-white border-0 font-black px-4 italic">OMR</Badge>
                       </div>
-                      <p className="text-3xl font-black italic tracking-tighter">{(form.basic_salary + form.housing_allowance + form.transport_allowance + form.other_allowance).toFixed(3)}</p>
+                      <p className="text-3xl font-black italic tracking-tighter">{(form.basic_salary + form.other_allowance).toFixed(3)}</p>
                     </div>
                  </div>
                )}

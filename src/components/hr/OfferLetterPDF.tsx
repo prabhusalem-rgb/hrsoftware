@@ -21,8 +21,8 @@ interface OfferLetterPDFProps {
     passport_no: string;
     designation: string;
     basic_salary: number;
-    housing_allowance: number;
-    transport_allowance: number;
+    housing_allowance?: number;
+    transport_allowance?: number;
     other_allowance: number;
     probation_period: string;
     notice_period: string;
@@ -33,7 +33,10 @@ interface OfferLetterPDFProps {
 }
 
 export function OfferLetterPDF({ company, candidate }: OfferLetterPDFProps) {
-  const totalGross = candidate.basic_salary + candidate.housing_allowance + candidate.transport_allowance + candidate.other_allowance;
+  const housingAllowance = candidate.housing_allowance || 0;
+  const transportAllowance = candidate.transport_allowance || 0;
+  const otherAllowance = candidate.other_allowance || 0;
+  const totalGross = candidate.basic_salary + housingAllowance + transportAllowance + otherAllowance;
 
   const formatDate = (dateStr: string) => {
     try {
@@ -121,11 +124,13 @@ export function OfferLetterPDF({ company, candidate }: OfferLetterPDFProps) {
                   <View style={styles.thCellRight}><Text style={styles.thLabel}>Amount (OMR)</Text></View>
                 </View>
                 <View style={styles.tableRow}><View style={styles.tdCell}><Text style={styles.tdLabel}>Basic Salary</Text></View><View style={styles.tdCellRight}><Text style={styles.tdAmount}>{candidate.basic_salary.toFixed(3)}</Text></View></View>
-                <View style={[styles.tableRow, styles.rowShade]}><View style={styles.tdCell}><Text style={styles.tdLabel}>Housing Allowance</Text></View><View style={styles.tdCellRight}><Text style={styles.tdAmount}>{candidate.housing_allowance.toFixed(3)}</Text></View></View>
-                <View style={styles.tableRow}><View style={styles.tdCell}><Text style={styles.tdLabel}>Transport Allowance</Text></View><View style={styles.tdCellRight}><Text style={styles.tdAmount}>{candidate.transport_allowance.toFixed(3)}</Text></View></View>
-                {candidate.other_allowance > 0 && (
-                  <View style={[styles.tableRow, styles.rowShade]}><View style={styles.tdCell}><Text style={styles.tdLabel}>Other Allowance</Text></View><View style={styles.tdCellRight}><Text style={styles.tdAmount}>{candidate.other_allowance.toFixed(3)}</Text></View></View>
+                {housingAllowance > 0 && (
+                  <View style={[styles.tableRow, styles.rowShade]}><View style={styles.tdCell}><Text style={styles.tdLabel}>Housing Allowance</Text></View><View style={styles.tdCellRight}><Text style={styles.tdAmount}>{housingAllowance.toFixed(3)}</Text></View></View>
                 )}
+                {transportAllowance > 0 && (
+                  <View style={styles.tableRow}><View style={styles.tdCell}><Text style={styles.tdLabel}>Transport Allowance</Text></View><View style={styles.tdCellRight}><Text style={styles.tdAmount}>{transportAllowance.toFixed(3)}</Text></View></View>
+                )}
+                <View style={[styles.tableRow, styles.rowShade]}><View style={styles.tdCell}><Text style={styles.tdLabel}>Other Allowance</Text></View><View style={styles.tdCellRight}><Text style={styles.tdAmount}>{otherAllowance.toFixed(3)}</Text></View></View>
                 <View style={[styles.tableRow, styles.totalRow]}><View style={styles.tdCell}><Text style={styles.totalLabel}>TOTAL GROSS</Text></View><View style={styles.tdCellRight}><Text style={styles.totalAmount}>{totalGross.toFixed(3)}</Text></View></View>
               </View>
             </View>
