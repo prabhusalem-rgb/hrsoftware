@@ -137,6 +137,83 @@ export interface SupplierAgency {
   worker_count?: number;
 }
 
+export interface SupplyLabourDailyRecord {
+  date: string;
+  day: number;
+  day_of_week: string;
+  day_type?: string;
+  hours_worked: number;
+  overtime_hours: number;
+  project_id?: string;
+  project_name?: string;
+  reason?: string;
+}
+
+export interface SupplyLabourWorkerTimesheet {
+  employee_id: string;
+  emp_code: string;
+  name_en: string;
+  civil_id: string;
+  contact_phone: string;
+  supplier_name: string;
+  is_independent: boolean;
+  designation: string;
+  gross_salary: number;
+  bank_name?: string;
+  bank_iban?: string;
+  days_worked: number;
+  regular_hours: number;
+  normal_ot_hours: number;
+  holiday_ot_hours: number;
+  total_ot_hours: number;
+  absence_days: number;
+  regular_rate: number;
+  ot_rate: number;
+  regular_cost: number;
+  ot_cost: number;
+  total_cost: number;
+  projects: string[];
+  daily_records: Record<number, SupplyLabourDailyRecord>;
+}
+
+export interface SupplyLabourAgencyTimesheetGroup {
+  agency_name: string;
+  is_independent: boolean;
+  worker_count: number;
+  total_days_worked: number;
+  total_regular_hours: number;
+  total_normal_ot_hours: number;
+  total_holiday_ot_hours: number;
+  total_ot_hours: number;
+  total_regular_cost: number;
+  total_ot_cost: number;
+  total_cost: number;
+  workers: SupplyLabourWorkerTimesheet[];
+}
+
+export interface SupplyLabourMonthlyTimesheetReport {
+  month: string;
+  startDate: string;
+  endDate: string;
+  daysInMonth: number;
+  workers: SupplyLabourWorkerTimesheet[];
+  groups: SupplyLabourAgencyTimesheetGroup[];
+  summary: {
+    total_workers: number;
+    active_workers_with_hours: number;
+    total_independent_workers: number;
+    total_agency_workers: number;
+    total_days_worked: number;
+    total_regular_hours: number;
+    total_normal_ot_hours: number;
+    total_holiday_ot_hours: number;
+    total_ot_hours: number;
+    total_regular_cost: number;
+    total_ot_cost: number;
+    total_cost: number;
+  };
+}
+
 // --- Leave ---
 export interface LeaveType {
   id: string;

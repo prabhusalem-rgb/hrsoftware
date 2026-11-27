@@ -31,10 +31,19 @@ import {
   DollarSign,
   FileText,
   MapPin,
-  ExternalLink
+  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+  Filter,
+  Eye,
+  Layers,
+  RefreshCw
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatOMR } from '@/lib/utils/currency';
+import { useProjects } from '@/hooks/queries/useProjects';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
   getSupplyLabourWorkers,
   getSuppliersList,
@@ -44,9 +53,17 @@ import {
   deleteSupplyLabourWorker,
   createSupplierAgency,
   updateSupplierAgency,
-  deleteSupplierAgency
+  deleteSupplierAgency,
+  getSupplyLabourMonthlyTimesheet,
 } from './actions';
-import { Employee, SupplierAgency } from '@/types';
+import {
+  Employee,
+  SupplierAgency,
+  SupplyLabourWorkerTimesheet,
+  SupplyLabourAgencyTimesheetGroup,
+  SupplyLabourMonthlyTimesheetReport,
+  SupplyLabourDailyRecord,
+} from '@/types';
 import Link from 'next/link';
 
 export default function SupplyLabourPage() {
@@ -54,7 +71,27 @@ export default function SupplyLabourPage() {
   const isSuperAdmin = profile?.role === 'super_admin';
 
   // Navigation tab
-  const [activeTab, setActiveTab] = useState<'workers' | 'agencies'>('workers');
+  const [activeTab, setActiveTab] = useState<'workers' | 'agencies' | 'timesheets'>('workers');
+
+  // Timesheet state
+  const currentYear = new Date().getFullYear();
+  const currentMonth = String(new Date().getMonth() + 1).padStart(2, '0');
+  const [tsMonth, setTsMonth] = useState(`${currentYear}-${currentMonth}`);
+  const [tsLabourType, setTsLabourType] = useState<'all' | 'independent' | 'agency'>('all');
+  const [tsAgencyFilter, setTsAgencyFilter] = useState('all');
+  const [tsProjectFilter, setTsProjectFilter] = useState('all');
+  const [tsSearch, setTsSearch] = useState('');
+  const [tsOnlyWithHours, setTsOnlyWithHours] = useState(false);
+  const [tsViewMode, setTsViewMode] = useState<'grouped' | 'list'>('grouped');
+  const [timesheetReport, setTimesheetReport] = useState<SupplyLabourMonthlyTimesheetReport | null>(null);
+  const [tsLoading, setTsLoading] = useState(false);
+
+  // Daily log modal
+  const [selectedWorkerDailyLog, setSelectedWorkerDailyLog] = useState<SupplyLabourWorkerTimesheet | null>(null);
+  const [isDailyLogModalOpen, setIsDailyLogModalOpen] = useState(false);
+
+  // Projects query
+  const { data: projects = [] } = useProjects(activeCompanyId);
 
   // Workers state
   const [workers, setWorkers] = useState<Employee[]>([]);
@@ -464,6 +501,370 @@ export default function SupplyLabourPage() {
     return { total, active, totalAssignedWorkers, inactive };
   }, [agencies]);
 
+  // Month options for timesheets
+  const monthOptions = useMemo(() => {
+    const options: { value: string; label: string }[] = [];
+    const now = new Date();
+    for (let i = -2; i <= 24; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      options.push({ value, label });
+    }
+    return options;
+  }, []);
+
+  const handlePrevMonth = () => {
+    const [y, m] = tsMonth.split('-').map(Number);
+    const prev = new Date(y, m - 2, 1);
+    setTsMonth(`${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`);
+  };
+
+  const handleNextMonth = () => {
+    const [y, m] = tsMonth.split('-').map(Number);
+    const next = new Date(y, m, 1);
+    setTsMonth(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`);
+  };
+
+  // Load timesheet report
+  const loadTimesheetReport = async () => {
+    if (!activeCompanyId) return;
+    setTsLoading(true);
+    try {
+      const report = await getSupplyLabourMonthlyTimesheet({
+        companyId: activeCompanyId,
+        month: tsMonth,
+        labourType: tsLabourType,
+        agencyName: tsAgencyFilter !== 'all' ? tsAgencyFilter : undefined,
+        projectId: tsProjectFilter !== 'all' ? tsProjectFilter : undefined,
+        onlyWithHours: tsOnlyWithHours,
+      });
+      setTimesheetReport(report);
+    } catch (err: any) {
+      console.error('Failed to load supply labour monthly timesheets:', err);
+      toast.error('Failed to load monthly timesheets: ' + (err.message || 'Unknown error'));
+    } finally {
+      setTsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'timesheets' && activeCompanyId) {
+      loadTimesheetReport();
+    }
+  }, [activeTab, activeCompanyId, tsMonth, tsLabourType, tsAgencyFilter, tsProjectFilter, tsOnlyWithHours]);
+
+  // Filtered workers in timesheet report
+  const filteredReportWorkers = useMemo(() => {
+    if (!timesheetReport) return [];
+    const q = tsSearch.toLowerCase().trim();
+    if (!q) return timesheetReport.workers;
+    return timesheetReport.workers.filter(w =>
+      w.name_en.toLowerCase().includes(q) ||
+      w.emp_code.toLowerCase().includes(q) ||
+      (w.civil_id && w.civil_id.toLowerCase().includes(q)) ||
+      (w.supplier_name && w.supplier_name.toLowerCase().includes(q)) ||
+      (w.designation && w.designation.toLowerCase().includes(q))
+    );
+  }, [timesheetReport, tsSearch]);
+
+  // Filtered groups in timesheet report
+  const filteredReportGroups = useMemo(() => {
+    if (!timesheetReport) return [];
+    const q = tsSearch.toLowerCase().trim();
+    if (!q) return timesheetReport.groups;
+    return timesheetReport.groups
+      .map(g => {
+        const gWorkers = g.workers.filter(w =>
+          w.name_en.toLowerCase().includes(q) ||
+          w.emp_code.toLowerCase().includes(q) ||
+          (w.civil_id && w.civil_id.toLowerCase().includes(q)) ||
+          (w.supplier_name && w.supplier_name.toLowerCase().includes(q)) ||
+          (w.designation && w.designation.toLowerCase().includes(q))
+        );
+        if (gWorkers.length === 0) return null;
+        return {
+          ...g,
+          workers: gWorkers,
+          worker_count: gWorkers.length,
+          total_days_worked: gWorkers.reduce((acc, w) => acc + w.days_worked, 0),
+          total_regular_hours: Math.round(gWorkers.reduce((acc, w) => acc + w.regular_hours, 0) * 10) / 10,
+          total_normal_ot_hours: Math.round(gWorkers.reduce((acc, w) => acc + w.normal_ot_hours, 0) * 10) / 10,
+          total_holiday_ot_hours: Math.round(gWorkers.reduce((acc, w) => acc + w.holiday_ot_hours, 0) * 10) / 10,
+          total_ot_hours: Math.round(gWorkers.reduce((acc, w) => acc + w.total_ot_hours, 0) * 10) / 10,
+          total_regular_cost: Math.round(gWorkers.reduce((acc, w) => acc + w.regular_cost, 0) * 1000) / 1000,
+          total_ot_cost: Math.round(gWorkers.reduce((acc, w) => acc + w.ot_cost, 0) * 1000) / 1000,
+          total_cost: Math.round(gWorkers.reduce((acc, w) => acc + w.total_cost, 0) * 1000) / 1000,
+        };
+      })
+      .filter(Boolean) as SupplyLabourAgencyTimesheetGroup[];
+  }, [timesheetReport, tsSearch]);
+
+  // Open Daily Log Dialog
+  const handleOpenDailyLog = (worker: SupplyLabourWorkerTimesheet) => {
+    setSelectedWorkerDailyLog(worker);
+    setIsDailyLogModalOpen(true);
+  };
+
+  // Export PDF
+  const exportMonthlyTimesheetPDF = () => {
+    if (!timesheetReport || filteredReportWorkers.length === 0) {
+      toast.error('No timesheet data available to export.');
+      return;
+    }
+
+    const doc = new jsPDF('l', 'mm', 'a4');
+    const pw = doc.internal.pageSize.getWidth();
+    const ph = doc.internal.pageSize.getHeight();
+    const margin = 12;
+    let y = 14;
+
+    const [yearStr, monthStr] = tsMonth.split('-');
+    const monthDate = new Date(parseInt(yearStr, 10), parseInt(monthStr, 10) - 1, 1);
+    const monthName = monthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+    // Company and Title Header
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    const companyName = activeCompany?.name_en || 'COMPANY';
+    doc.text(companyName.toUpperCase(), pw / 2, y, { align: 'center' });
+    y += 6;
+
+    doc.setFontSize(12);
+    doc.setTextColor(109, 40, 217);
+    doc.text('SUPPLY LABOUR MONTHLY TIMESHEET & BILLING REPORT', pw / 2, y, { align: 'center' });
+    y += 5;
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(71, 85, 105);
+    const categoryFilterLabel = tsLabourType === 'independent'
+      ? 'Category: Independent Labours Only'
+      : tsLabourType === 'agency'
+      ? `Category: Agency Labours (${tsAgencyFilter === 'all' ? 'All Agencies' : tsAgencyFilter})`
+      : `Category: All Supply Labour ${tsAgencyFilter !== 'all' ? `(${tsAgencyFilter})` : ''}`;
+
+    doc.text(
+      `Billing Month: ${monthName} (${timesheetReport.startDate} to ${timesheetReport.endDate})   |   ${categoryFilterLabel}`,
+      pw / 2,
+      y,
+      { align: 'center' }
+    );
+    y += 4;
+
+    doc.setLineWidth(0.4);
+    doc.setDrawColor(147, 51, 234);
+    doc.line(margin, y, pw - margin, y);
+    y += 5;
+
+    // Table
+    const head = [[
+      '#',
+      'Code',
+      'Worker Name',
+      'Civil ID',
+      'Labour Category / Agency',
+      'Projects',
+      'Days',
+      'Reg Hrs',
+      'OT Hrs',
+      'Hol OT',
+      'Total OT',
+      'Gross Rate',
+      'OT Amount',
+      'Total Cost'
+    ]];
+
+    const body = filteredReportWorkers.map((w, idx) => [
+      (idx + 1).toString(),
+      w.emp_code,
+      w.name_en,
+      w.civil_id || '-',
+      w.is_independent ? 'Independent / Direct' : w.supplier_name,
+      w.projects.length > 0 ? w.projects.join(', ') : 'General',
+      w.days_worked.toString(),
+      w.regular_hours.toFixed(1),
+      w.normal_ot_hours.toFixed(1),
+      w.holiday_ot_hours.toFixed(1),
+      w.total_ot_hours.toFixed(1),
+      formatOMR(w.gross_salary),
+      formatOMR(w.ot_cost),
+      formatOMR(w.total_cost)
+    ]);
+
+    const totDays = filteredReportWorkers.reduce((acc, w) => acc + w.days_worked, 0);
+    const totReg = filteredReportWorkers.reduce((acc, w) => acc + w.regular_hours, 0);
+    const totNormOt = filteredReportWorkers.reduce((acc, w) => acc + w.normal_ot_hours, 0);
+    const totHolOt = filteredReportWorkers.reduce((acc, w) => acc + w.holiday_ot_hours, 0);
+    const totOt = filteredReportWorkers.reduce((acc, w) => acc + w.total_ot_hours, 0);
+    const totOtCost = filteredReportWorkers.reduce((acc, w) => acc + w.ot_cost, 0);
+    const totCost = filteredReportWorkers.reduce((acc, w) => acc + w.total_cost, 0);
+
+    const foot = [[
+      '',
+      'TOTAL',
+      `${filteredReportWorkers.length} Workers`,
+      '',
+      '',
+      '',
+      totDays.toString(),
+      totReg.toFixed(1),
+      totNormOt.toFixed(1),
+      totHolOt.toFixed(1),
+      totOt.toFixed(1),
+      '',
+      formatOMR(totOtCost),
+      formatOMR(totCost)
+    ]];
+
+    autoTable(doc, {
+      startY: y,
+      head,
+      body,
+      foot,
+      theme: 'grid',
+      headStyles: {
+        fillColor: [109, 40, 217],
+        textColor: 255,
+        fontSize: 7.5,
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      footStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [15, 23, 42],
+        fontSize: 7.5,
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      styles: {
+        fontSize: 7,
+        cellPadding: 1.5,
+        valign: 'middle',
+      },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 8 },
+        1: { halign: 'center', cellWidth: 16 },
+        2: { cellWidth: 38 },
+        3: { halign: 'center', cellWidth: 20 },
+        4: { cellWidth: 32 },
+        5: { cellWidth: 30 },
+        6: { halign: 'center', cellWidth: 12 },
+        7: { halign: 'right', cellWidth: 14 },
+        8: { halign: 'right', cellWidth: 14 },
+        9: { halign: 'right', cellWidth: 14 },
+        10: { halign: 'right', cellWidth: 15 },
+        11: { halign: 'right', cellWidth: 20 },
+        12: { halign: 'right', cellWidth: 20 },
+        13: { halign: 'right', cellWidth: 22 },
+      },
+      margin: { left: margin, right: margin, bottom: 28 },
+    });
+
+    const totalPages = (doc as any).internal.getNumberOfPages();
+    for (let i = 1; i <= totalPages; i++) {
+      doc.setPage(i);
+      const sigY = ph - 20;
+
+      doc.setFontSize(7.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(30, 41, 59);
+
+      const sigColWidth = (pw - 2 * margin) / 4;
+
+      doc.line(margin + 5, sigY, margin + sigColWidth - 5, sigY);
+      doc.text('Prepared By (Timekeeper)', margin + sigColWidth / 2, sigY + 4, { align: 'center' });
+
+      doc.line(margin + sigColWidth + 5, sigY, margin + 2 * sigColWidth - 5, sigY);
+      doc.text('Verified By (Operations/HR)', margin + 1.5 * sigColWidth, sigY + 4, { align: 'center' });
+
+      doc.line(margin + 2 * sigColWidth + 5, sigY, margin + 3 * sigColWidth - 5, sigY);
+      doc.text('Approved By (Project Manager)', margin + 2.5 * sigColWidth, sigY + 4, { align: 'center' });
+
+      doc.line(margin + 3 * sigColWidth + 5, sigY, pw - margin - 5, sigY);
+      doc.text('Agency / Contractor Rep.', margin + 3.5 * sigColWidth, sigY + 4, { align: 'center' });
+
+      doc.setFontSize(7);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`Page ${i} of ${totalPages}`, pw / 2, ph - 6, { align: 'center' });
+      doc.text(`Generated on ${new Date().toLocaleString('en-GB')}`, pw - margin, ph - 6, { align: 'right' });
+      doc.text('Supply Labour Management System - Confidential', margin, ph - 6, { align: 'left' });
+    }
+
+    const safeType = tsLabourType === 'independent' ? 'independent' : tsAgencyFilter !== 'all' ? tsAgencyFilter.replace(/\s+/g, '_') : 'all_supply';
+    doc.save(`Supply_Labour_Timesheet_${safeType}_${tsMonth}.pdf`);
+    toast.success('Monthly Timesheet PDF downloaded successfully');
+  };
+
+  // Export CSV
+  const exportMonthlyTimesheetCSV = () => {
+    if (!timesheetReport || filteredReportWorkers.length === 0) {
+      toast.error('No timesheet data available to export.');
+      return;
+    }
+
+    const headers = [
+      'Sl No',
+      'Worker Code',
+      'Worker Name',
+      'Civil ID',
+      'Designation',
+      'Phone',
+      'Category',
+      'Supplier Agency',
+      'Projects Worked',
+      'Days Worked',
+      'Regular Hours',
+      'Normal OT Hours',
+      'Holiday OT Hours',
+      'Total OT Hours',
+      'Gross Salary (OMR)',
+      'Regular Rate (OMR/hr)',
+      'OT Rate (OMR/hr)',
+      'Regular Cost (OMR)',
+      'OT Cost (OMR)',
+      'Total Billing Amount (OMR)',
+      'Bank Name',
+      'Bank IBAN'
+    ];
+
+    const rows = filteredReportWorkers.map((w, idx) => [
+      idx + 1,
+      `"${w.emp_code}"`,
+      `"${w.name_en}"`,
+      `"${w.civil_id}"`,
+      `"${w.designation}"`,
+      `"${w.contact_phone}"`,
+      `"${w.is_independent ? 'Independent / Direct' : 'Agency Labour'}"`,
+      `"${w.is_independent ? '' : w.supplier_name}"`,
+      `"${w.projects.join('; ')}"`,
+      w.days_worked,
+      w.regular_hours.toFixed(1),
+      w.normal_ot_hours.toFixed(1),
+      w.holiday_ot_hours.toFixed(1),
+      w.total_ot_hours.toFixed(1),
+      w.gross_salary.toFixed(3),
+      w.regular_rate.toFixed(3),
+      w.ot_rate.toFixed(3),
+      w.regular_cost.toFixed(3),
+      w.ot_cost.toFixed(3),
+      w.total_cost.toFixed(3),
+      `"${w.bank_name || ''}"`,
+      `"${w.bank_iban || ''}"`
+    ]);
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    const safeType = tsLabourType === 'independent' ? 'independent' : tsAgencyFilter !== 'all' ? tsAgencyFilter.replace(/\s+/g, '_') : 'all_supply';
+    link.setAttribute('download', `Supply_Labour_Timesheet_${safeType}_${tsMonth}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast.success('Monthly Timesheet CSV exported');
+  };
+
   return (
     <div className="space-y-6 p-6">
       {/* Header */}
@@ -482,6 +883,19 @@ export default function SupplyLabourPage() {
 
         {/* Global Quick Actions */}
         <div className="flex items-center gap-2.5">
+          {activeTab === 'timesheets' && (
+            <Button
+              onClick={loadTimesheetReport}
+              disabled={tsLoading}
+              variant="outline"
+              size="sm"
+              className="gap-2 border-slate-200 text-slate-700 hover:bg-slate-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${tsLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+          )}
+
           {canCreate && (
             <Button
               onClick={handleOpenCreateAgency}
@@ -508,7 +922,7 @@ export default function SupplyLabourPage() {
       </div>
 
       {/* Main Tabs Navigation */}
-      <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as 'workers' | 'agencies')} className="space-y-6">
+      <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as 'workers' | 'agencies' | 'timesheets')} className="space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4">
           <TabsList className="bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
             <TabsTrigger
@@ -525,6 +939,13 @@ export default function SupplyLabourPage() {
               <Building2 className="w-4 h-4" />
               Supplier Agencies ({agencies.length})
             </TabsTrigger>
+            <TabsTrigger
+              value="timesheets"
+              className="rounded-lg gap-2 text-xs font-bold data-[state=active]:bg-white dark:data-[state=active]:bg-slate-900 shadow-sm text-purple-700 dark:text-purple-300"
+            >
+              <Clock className="w-4 h-4" />
+              Monthly Timesheets
+            </TabsTrigger>
           </TabsList>
 
           {activeTab === 'workers' ? (
@@ -532,10 +953,21 @@ export default function SupplyLabourPage() {
               <Download className="w-4 h-4" />
               Export CSV
             </Button>
-          ) : (
+          ) : activeTab === 'agencies' ? (
             <p className="text-xs text-slate-400">
               Registered manpower vendor agencies for timesheet billing and contractor reporting
             </p>
+          ) : (
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              <Button variant="outline" size="sm" onClick={exportMonthlyTimesheetCSV} className="gap-1.5 text-xs font-semibold">
+                <Download className="w-3.5 h-3.5" />
+                CSV
+              </Button>
+              <Button size="sm" onClick={exportMonthlyTimesheetPDF} className="gap-1.5 text-xs font-semibold bg-purple-600 hover:bg-purple-700 text-white shadow-sm">
+                <FileText className="w-3.5 h-3.5" />
+                Export PDF
+              </Button>
+            </div>
           )}
         </div>
 
@@ -1035,7 +1467,696 @@ export default function SupplyLabourPage() {
             </CardContent>
           </Card>
         </TabsContent>
+
+        {/* ==================================================================== */}
+        {/* TAB 3: MONTHLY TIMESHEETS */}
+        {/* ==================================================================== */}
+        <TabsContent value="timesheets" className="space-y-6 mt-0">
+          {/* Controls & Filter Bar */}
+          <Card className="border shadow-sm">
+            <CardContent className="p-4 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                {/* Month Navigator */}
+                <div className="md:col-span-4 flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={handlePrevMonth}
+                    className="h-10 w-10 shrink-0 rounded-xl"
+                    title="Previous Month"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </Button>
+                  <div className="flex-1 min-w-0">
+                    <Select value={tsMonth} onValueChange={(val) => setTsMonth(val || tsMonth)}>
+                      <SelectTrigger className="h-10 rounded-xl w-full">
+                        <SelectValue>
+                          {monthOptions.find(o => o.value === tsMonth)?.label || tsMonth}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {monthOptions.map(opt => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={handleNextMonth}
+                    className="h-10 w-10 shrink-0 rounded-xl"
+                    title="Next Month"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </Button>
+                </div>
+
+                {/* Labour Type Filter */}
+                <div className="md:col-span-3">
+                  <Select value={tsLabourType} onValueChange={(val: any) => setTsLabourType(val || 'all')}>
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue>
+                        {tsLabourType === 'all'
+                          ? 'All Supply Labour'
+                          : tsLabourType === 'independent'
+                          ? 'Independent Labours Only'
+                          : 'Agency Labours Only'}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Supply Labour</SelectItem>
+                      <SelectItem value="independent">Independent Labours Only</SelectItem>
+                      <SelectItem value="agency">Agency Labours Only</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Supplier Agency Filter (shown if not independent only) */}
+                <div className="md:col-span-3">
+                  <Select
+                    value={tsAgencyFilter}
+                    onValueChange={(val) => setTsAgencyFilter(val || 'all')}
+                    disabled={tsLabourType === 'independent'}
+                  >
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue>
+                        {tsAgencyFilter === 'all' ? 'All Agencies' : tsAgencyFilter}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Agencies</SelectItem>
+                      {allSupplierOptions.map(name => (
+                        <SelectItem key={name} value={name}>{name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Project Filter */}
+                <div className="md:col-span-2">
+                  <Select value={tsProjectFilter} onValueChange={(val) => setTsProjectFilter(val || 'all')}>
+                    <SelectTrigger className="h-10 rounded-xl w-full">
+                      <SelectValue>
+                        {tsProjectFilter === 'all'
+                          ? 'All Projects'
+                          : projects.find((p: any) => p.id === tsProjectFilter)?.name || 'Project'}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Projects</SelectItem>
+                      {projects.map((p: any) => (
+                        <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Sub-bar: Search, View Mode, and Only With Hours toggle */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
+                  <Input
+                    placeholder="Search worker name, code, civil ID..."
+                    value={tsSearch}
+                    onChange={e => setTsSearch(e.target.value)}
+                    className="pl-9 h-9 rounded-xl text-xs bg-slate-50/50"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setTsOnlyWithHours(!tsOnlyWithHours)}
+                    className={`h-9 px-3 rounded-xl text-xs font-semibold border transition-colors flex items-center gap-1.5 ${
+                      tsOnlyWithHours
+                        ? 'bg-purple-50 text-purple-700 border-purple-200'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <CheckCircle2 className={`w-3.5 h-3.5 ${tsOnlyWithHours ? 'text-purple-600' : 'text-slate-400'}`} />
+                    Only with logged hours
+                  </button>
+
+                  <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setTsViewMode('grouped')}
+                      className={`h-8 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                        tsViewMode === 'grouped'
+                          ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      Group by Agency
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTsViewMode('list')}
+                      className={`h-8 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                        tsViewMode === 'list'
+                          ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      All Workers
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Metrics Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="border shadow-sm">
+              <CardContent className="p-5 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Supply Workers</p>
+                  <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+                    {timesheetReport?.summary.total_workers || 0}
+                  </p>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
+                      {timesheetReport?.summary.total_independent_workers || 0} Independent
+                    </span>
+                    <span className="text-[11px] font-bold text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded">
+                      {timesheetReport?.summary.total_agency_workers || 0} Agency
+                    </span>
+                  </div>
+                </div>
+                <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
+                  <Users className="w-5 h-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-sm">
+              <CardContent className="p-5 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Days & Regular Hours</p>
+                  <p className="text-2xl font-black text-emerald-600 mt-1">
+                    {timesheetReport?.summary.total_days_worked || 0} <span className="text-sm font-semibold text-slate-500">Days</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-medium mt-1">
+                    {timesheetReport?.summary.total_regular_hours || 0} regular man-hours
+                  </p>
+                </div>
+                <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                  <Calendar className="w-5 h-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-sm">
+              <CardContent className="p-5 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Overtime Hours</p>
+                  <p className="text-2xl font-black text-amber-600 mt-1">
+                    {timesheetReport?.summary.total_ot_hours || 0} <span className="text-sm font-semibold text-slate-500">hrs</span>
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-medium mt-1">
+                    Normal: {timesheetReport?.summary.total_normal_ot_hours || 0}h | Hol: {timesheetReport?.summary.total_holiday_ot_hours || 0}h
+                  </p>
+                </div>
+                <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
+                  <Clock className="w-5 h-5" />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="border shadow-sm">
+              <CardContent className="p-5 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Billing / Cost</p>
+                  <p className="text-2xl font-black text-purple-600 mt-1">
+                    {formatOMR(timesheetReport?.summary.total_cost || 0)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-medium mt-1">
+                    OT Amount: {formatOMR(timesheetReport?.summary.total_ot_cost || 0)}
+                  </p>
+                </div>
+                <div className="p-3 bg-purple-50 text-purple-600 rounded-xl">
+                  <DollarSign className="w-5 h-5" />
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Loading State */}
+          {tsLoading && (
+            <div className="p-16 text-center bg-white dark:bg-slate-900 rounded-2xl border flex flex-col items-center justify-center space-y-3">
+              <Loader2 className="w-8 h-8 text-purple-600 animate-spin" />
+              <p className="text-sm font-bold text-slate-700">Generating monthly timesheet calculations...</p>
+              <p className="text-xs text-slate-400">Processing attendance logs, overtime formulas, and agency billing</p>
+            </div>
+          )}
+
+          {/* Empty State */}
+          {!tsLoading && filteredReportWorkers.length === 0 && (
+            <div className="p-16 text-center bg-white dark:bg-slate-900 rounded-2xl border flex flex-col items-center justify-center space-y-3">
+              <div className="p-4 bg-purple-50 rounded-full text-purple-500">
+                <Clock className="w-8 h-8" />
+              </div>
+              <p className="text-base font-bold text-slate-800">No Timesheet Records Found</p>
+              <p className="text-xs text-slate-500 max-w-md">
+                No supply labour timesheet entries were recorded for this selected month and filter. You can switch months, clear filters, or record daily timesheets in the Timesheets module.
+              </p>
+            </div>
+          )}
+
+          {/* Grouped View */}
+          {!tsLoading && filteredReportWorkers.length > 0 && tsViewMode === 'grouped' && (
+            <div className="space-y-6">
+              {filteredReportGroups.map((group) => (
+                <Card key={group.agency_name} className="border shadow-sm overflow-hidden">
+                  <CardHeader className={`p-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                    group.is_independent ? 'bg-blue-50/50 dark:bg-blue-950/20' : 'bg-purple-50/50 dark:bg-purple-950/20'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`p-2 rounded-xl text-white ${group.is_independent ? 'bg-blue-600' : 'bg-purple-600'}`}>
+                        {group.is_independent ? <Users className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <CardTitle className="text-base font-black text-slate-900 dark:text-white">
+                            {group.agency_name}
+                          </CardTitle>
+                          <Badge variant="outline" className={`text-[10px] font-bold ${
+                            group.is_independent ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-purple-100 text-purple-700 border-purple-200'
+                          }`}>
+                            {group.is_independent ? 'Independent / Direct' : 'Supplier Agency'}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {group.worker_count} worker(s) assigned
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 self-end sm:self-auto text-xs font-semibold flex-wrap">
+                      <span className="text-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border">
+                        Days: <strong className="text-slate-900 dark:text-white">{group.total_days_worked}</strong>
+                      </span>
+                      <span className="text-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border">
+                        Reg: <strong className="text-slate-900 dark:text-white">{group.total_regular_hours}h</strong>
+                      </span>
+                      <span className="text-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border">
+                        OT: <strong className="text-amber-600">{group.total_ot_hours}h</strong>
+                      </span>
+                      <span className={`px-2.5 py-1 rounded-lg font-bold text-white ${group.is_independent ? 'bg-blue-600' : 'bg-purple-600'}`}>
+                        Total: {formatOMR(group.total_cost)}
+                      </span>
+                    </div>
+                  </CardHeader>
+
+                  <CardContent className="p-0">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-50/75 dark:bg-slate-900/50 text-[11px] font-bold text-slate-500 uppercase border-b">
+                          <tr>
+                            <th className="px-4 py-3 text-center w-10">#</th>
+                            <th className="px-4 py-3">Worker</th>
+                            <th className="px-4 py-3">Civil ID & Phone</th>
+                            <th className="px-4 py-3">Projects</th>
+                            <th className="px-3 py-3 text-center">Days</th>
+                            <th className="px-3 py-3 text-right">Reg Hrs</th>
+                            <th className="px-3 py-3 text-right">Normal OT</th>
+                            <th className="px-3 py-3 text-right">Hol OT</th>
+                            <th className="px-3 py-3 text-right">Total OT</th>
+                            <th className="px-4 py-3 text-right">Fixed Gross</th>
+                            <th className="px-4 py-3 text-right">OT Amount</th>
+                            <th className="px-4 py-3 text-right font-black">Total Cost</th>
+                            <th className="px-3 py-3 text-center">Log</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {group.workers.map((w, idx) => (
+                            <tr key={w.employee_id} className="hover:bg-slate-50/50 transition-colors">
+                              <td className="px-4 py-3 text-center text-slate-400 font-mono text-[10px]">
+                                {idx + 1}
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="font-bold text-slate-900 dark:text-white">{w.name_en}</div>
+                                <div className="text-[10px] text-slate-400 font-mono">{w.emp_code} • {w.designation}</div>
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="font-mono text-slate-700">{w.civil_id || '-'}</div>
+                                <div className="text-[10px] text-slate-400">{w.contact_phone || '-'}</div>
+                              </td>
+                              <td className="px-4 py-3">
+                                {w.projects.length > 0 ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {w.projects.map(p => (
+                                      <Badge key={p} variant="outline" className="text-[10px] py-0 px-1.5 bg-slate-50">
+                                        {p}
+                                      </Badge>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400 text-[10px]">General / None</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 text-center font-bold text-slate-800">
+                                {w.days_worked}
+                              </td>
+                              <td className="px-3 py-3 text-right font-mono text-slate-700">
+                                {w.regular_hours.toFixed(1)}
+                              </td>
+                              <td className="px-3 py-3 text-right font-mono text-amber-600">
+                                {w.normal_ot_hours.toFixed(1)}
+                              </td>
+                              <td className="px-3 py-3 text-right font-mono text-amber-700">
+                                {w.holiday_ot_hours.toFixed(1)}
+                              </td>
+                              <td className="px-3 py-3 text-right font-mono font-bold text-amber-600">
+                                {w.total_ot_hours.toFixed(1)}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono font-semibold text-slate-800">
+                                {formatOMR(w.gross_salary)}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono font-semibold text-amber-600">
+                                {formatOMR(w.ot_cost)}
+                              </td>
+                              <td className="px-4 py-3 text-right font-mono font-black text-purple-700 dark:text-purple-300">
+                                {formatOMR(w.total_cost)}
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleOpenDailyLog(w)}
+                                  className="h-7 w-7 p-0 text-purple-600 hover:text-purple-800 hover:bg-purple-50"
+                                  title="View Day-by-Day Log"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot className="bg-slate-50 dark:bg-slate-900/70 border-t font-bold text-slate-900">
+                          <tr>
+                            <td colSpan={4} className="px-4 py-2.5 text-right text-[11px] uppercase">
+                              Subtotal ({group.agency_name}):
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono">{group.total_days_worked}</td>
+                            <td className="px-3 py-2.5 text-right font-mono">{group.total_regular_hours.toFixed(1)}</td>
+                            <td className="px-3 py-2.5 text-right font-mono text-amber-600">{group.total_normal_ot_hours.toFixed(1)}</td>
+                            <td className="px-3 py-2.5 text-right font-mono text-amber-700">{group.total_holiday_ot_hours.toFixed(1)}</td>
+                            <td className="px-3 py-2.5 text-right font-mono text-amber-600">{group.total_ot_hours.toFixed(1)}</td>
+                            <td className="px-4 py-2.5 text-right font-mono">-</td>
+                            <td className="px-4 py-2.5 text-right font-mono text-amber-600">{formatOMR(group.total_ot_cost)}</td>
+                            <td className="px-4 py-2.5 text-right font-mono text-purple-700 dark:text-purple-300">{formatOMR(group.total_cost)}</td>
+                            <td></td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
+
+          {/* Unified List View */}
+          {!tsLoading && filteredReportWorkers.length > 0 && tsViewMode === 'list' && (
+            <Card className="border shadow-sm overflow-hidden">
+              <CardContent className="p-0">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50/75 dark:bg-slate-900/50 text-[11px] font-bold text-slate-500 uppercase border-b">
+                      <tr>
+                        <th className="px-4 py-3 text-center w-10">#</th>
+                        <th className="px-4 py-3">Worker</th>
+                        <th className="px-4 py-3">Category / Agency</th>
+                        <th className="px-4 py-3">Civil ID & Phone</th>
+                        <th className="px-4 py-3">Projects</th>
+                        <th className="px-3 py-3 text-center">Days</th>
+                        <th className="px-3 py-3 text-right">Reg Hrs</th>
+                        <th className="px-3 py-3 text-right">Normal OT</th>
+                        <th className="px-3 py-3 text-right">Hol OT</th>
+                        <th className="px-3 py-3 text-right">Total OT</th>
+                        <th className="px-4 py-3 text-right">Fixed Gross</th>
+                        <th className="px-4 py-3 text-right">OT Amount</th>
+                        <th className="px-4 py-3 text-right font-black">Total Cost</th>
+                        <th className="px-3 py-3 text-center">Log</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredReportWorkers.map((w, idx) => (
+                        <tr key={w.employee_id} className="hover:bg-slate-50/50 transition-colors">
+                          <td className="px-4 py-3 text-center text-slate-400 font-mono text-[10px]">
+                            {idx + 1}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900 dark:text-white">{w.name_en}</div>
+                            <div className="text-[10px] text-slate-400 font-mono">{w.emp_code} • {w.designation}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <Badge
+                              variant="outline"
+                              className={`text-[10px] font-bold ${
+                                w.is_independent
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                  : 'bg-purple-50 text-purple-700 border-purple-200'
+                              }`}
+                            >
+                              {w.is_independent ? 'Independent' : w.supplier_name}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-mono text-slate-700">{w.civil_id || '-'}</div>
+                            <div className="text-[10px] text-slate-400">{w.contact_phone || '-'}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            {w.projects.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {w.projects.map(p => (
+                                  <Badge key={p} variant="outline" className="text-[10px] py-0 px-1.5 bg-slate-50">
+                                    {p}
+                                  </Badge>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 text-[10px]">General</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-center font-bold text-slate-800">
+                            {w.days_worked}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-slate-700">
+                            {w.regular_hours.toFixed(1)}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-amber-600">
+                            {w.normal_ot_hours.toFixed(1)}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-amber-700">
+                            {w.holiday_ot_hours.toFixed(1)}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono font-bold text-amber-600">
+                            {w.total_ot_hours.toFixed(1)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-semibold text-slate-800">
+                            {formatOMR(w.gross_salary)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-semibold text-amber-600">
+                            {formatOMR(w.ot_cost)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-black text-purple-700 dark:text-purple-300">
+                            {formatOMR(w.total_cost)}
+                          </td>
+                          <td className="px-3 py-3 text-center">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleOpenDailyLog(w)}
+                              className="h-7 w-7 p-0 text-purple-600 hover:text-purple-800 hover:bg-purple-50"
+                              title="View Day-by-Day Log"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-slate-50 dark:bg-slate-900/70 border-t font-bold text-slate-900">
+                      <tr>
+                        <td colSpan={5} className="px-4 py-2.5 text-right text-[11px] uppercase">
+                          Grand Total ({filteredReportWorkers.length} Workers):
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono">
+                          {filteredReportWorkers.reduce((acc, w) => acc + w.days_worked, 0)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono">
+                          {filteredReportWorkers.reduce((acc, w) => acc + w.regular_hours, 0).toFixed(1)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-amber-600">
+                          {filteredReportWorkers.reduce((acc, w) => acc + w.normal_ot_hours, 0).toFixed(1)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-amber-700">
+                          {filteredReportWorkers.reduce((acc, w) => acc + w.holiday_ot_hours, 0).toFixed(1)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono text-amber-600">
+                          {filteredReportWorkers.reduce((acc, w) => acc + w.total_ot_hours, 0).toFixed(1)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono">-</td>
+                        <td className="px-4 py-2.5 text-right font-mono text-amber-600">
+                          {formatOMR(filteredReportWorkers.reduce((acc, w) => acc + w.ot_cost, 0))}
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono text-purple-700 dark:text-purple-300">
+                          {formatOMR(filteredReportWorkers.reduce((acc, w) => acc + w.total_cost, 0))}
+                        </td>
+                        <td></td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
       </Tabs>
+
+      {/* ==================================================================== */}
+      {/* MODAL: WORKER DAY-BY-DAY ATTENDANCE LOG */}
+      {/* ==================================================================== */}
+      <Dialog open={isDailyLogModalOpen} onOpenChange={setIsDailyLogModalOpen}>
+        <DialogContent className="sm:max-w-[750px] p-0 overflow-hidden rounded-2xl">
+          <DialogHeader className="p-6 pb-4 bg-purple-50/50 border-b">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-purple-600 text-white rounded-xl shadow-sm">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div>
+                  <DialogTitle className="text-lg font-black text-slate-900">
+                    {selectedWorkerDailyLog?.name_en}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-500 font-mono">
+                    {selectedWorkerDailyLog?.emp_code} • {selectedWorkerDailyLog?.designation} •{' '}
+                    {selectedWorkerDailyLog?.is_independent ? 'Independent / Direct' : selectedWorkerDailyLog?.supplier_name}
+                  </DialogDescription>
+                </div>
+              </div>
+
+              <Badge variant="outline" className="text-xs font-mono font-bold bg-white px-2.5 py-1">
+                Gross: {selectedWorkerDailyLog ? formatOMR(selectedWorkerDailyLog.gross_salary) : '0.000'}
+              </Badge>
+            </div>
+          </DialogHeader>
+
+          {selectedWorkerDailyLog && timesheetReport && (
+            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+              {/* Mini Stats Banner */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 bg-slate-50 rounded-xl border text-center">
+                <div>
+                  <p className="text-[10px] text-slate-500 uppercase font-semibold">Days Worked</p>
+                  <p className="text-base font-black text-slate-800 mt-0.5">{selectedWorkerDailyLog.days_worked}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500 uppercase font-semibold">Regular Hours</p>
+                  <p className="text-base font-black text-slate-800 mt-0.5">{selectedWorkerDailyLog.regular_hours.toFixed(1)}h</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500 uppercase font-semibold">Overtime Hours</p>
+                  <p className="text-base font-black text-amber-600 mt-0.5">{selectedWorkerDailyLog.total_ot_hours.toFixed(1)}h</p>
+                </div>
+                <div>
+                  <p className="text-[10px] text-slate-500 uppercase font-semibold">Total Amount</p>
+                  <p className="text-base font-black text-purple-700 mt-0.5">{formatOMR(selectedWorkerDailyLog.total_cost)}</p>
+                </div>
+              </div>
+
+              {/* Day-by-Day Table */}
+              <div className="border rounded-xl overflow-hidden">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-[10px] font-bold text-slate-500 uppercase border-b">
+                    <tr>
+                      <th className="px-3 py-2 text-center w-14">Day</th>
+                      <th className="px-3 py-2">Date & Weekday</th>
+                      <th className="px-3 py-2">Day Status</th>
+                      <th className="px-3 py-2 text-right">Reg Hrs</th>
+                      <th className="px-3 py-2 text-right">OT Hrs</th>
+                      <th className="px-3 py-2">Assigned Project</th>
+                      <th className="px-3 py-2">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {Array.from({ length: timesheetReport.daysInMonth }, (_, i) => i + 1).map(day => {
+                      const log = selectedWorkerDailyLog.daily_records[day];
+                      const isWorkingDay = log?.day_type === 'working_day';
+                      const isWorkingHol = log?.day_type === 'working_holiday';
+                      const isHolOT = log?.day_type === 'holiday_overtime';
+                      const isAbsent = log?.day_type === 'absent';
+                      const isOff = !log?.day_type || log?.day_type === 'rest_day';
+
+                      return (
+                        <tr key={day} className={`hover:bg-slate-50/60 ${isAbsent ? 'bg-red-50/30' : isWorkingHol ? 'bg-amber-50/20' : ''}`}>
+                          <td className="px-3 py-2 text-center font-mono font-bold text-slate-400">
+                            {String(day).padStart(2, '0')}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-[11px]">
+                            {log?.date} <span className="text-slate-400">({log?.day_of_week})</span>
+                          </td>
+                          <td className="px-3 py-2">
+                            {isWorkingDay && (
+                              <Badge variant="outline" className="text-[10px] py-0 bg-emerald-50 text-emerald-700 border-emerald-200">
+                                Working Day
+                              </Badge>
+                            )}
+                            {isWorkingHol && (
+                              <Badge variant="outline" className="text-[10px] py-0 bg-amber-50 text-amber-700 border-amber-200">
+                                Working Holiday
+                              </Badge>
+                            )}
+                            {isHolOT && (
+                              <Badge variant="outline" className="text-[10px] py-0 bg-purple-50 text-purple-700 border-purple-200">
+                                Holiday OT
+                              </Badge>
+                            )}
+                            {isAbsent && (
+                              <Badge variant="outline" className="text-[10px] py-0 bg-red-50 text-red-700 border-red-200">
+                                Absent
+                              </Badge>
+                            )}
+                            {isOff && (
+                              <span className="text-slate-300 text-[10px]">-</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">
+                            {log && log.hours_worked > 0 ? log.hours_worked.toFixed(1) : '-'}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-amber-600">
+                            {log && log.overtime_hours > 0 ? log.overtime_hours.toFixed(1) : '-'}
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">
+                            {log?.project_name || '-'}
+                          </td>
+                          <td className="px-3 py-2 text-slate-400 text-[11px] truncate max-w-[140px]">
+                            {log?.reason || '-'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="p-4 px-6 bg-slate-50 border-t flex justify-end">
+            <Button variant="outline" onClick={() => setIsDailyLogModalOpen(false)} className="rounded-xl">
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ==================================================================== */}
       {/* MODAL 1: ADD / EDIT SUPPLY WORKER */}

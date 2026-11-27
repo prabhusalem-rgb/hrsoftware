@@ -9,7 +9,14 @@ import {
   type SupplyLabourFormData,
   type SupplierAgencyInput
 } from '@/lib/validations/schemas';
-import { Employee, SupplierAgency } from '@/types';
+import {
+  Employee,
+  SupplierAgency,
+  SupplyLabourDailyRecord,
+  SupplyLabourWorkerTimesheet,
+  SupplyLabourAgencyTimesheetGroup,
+  SupplyLabourMonthlyTimesheetReport,
+} from '@/types';
 
 /**
  * Fetch all supply labour workers for a company.
@@ -596,4 +603,376 @@ export async function deleteSupplyLabourWorker(id: string) {
   revalidatePath('/dashboard/supply-labour');
   revalidatePath('/dashboard/timesheets');
   return { deleted: true };
+}
+
+export interface SupplyLabourMonthlyTimesheetParams {
+  companyId?: string;
+  month: string; // 'YYYY-MM'
+  labourType?: 'all' | 'independent' | 'agency';
+  agencyName?: string;
+  projectId?: string;
+  onlyWithHours?: boolean;
+}
+
+/**
+ * Generate monthly timesheet calculation and breakdown for Supply Labour workers.
+ * Supports Independent Labours (Direct) and Agency Labours with full day-by-day logs.
+ * Applies Condition 6 formula: Overtime rate = gross_salary / 240 (without 1.25 markup).
+ */
+export async function getSupplyLabourMonthlyTimesheet(
+  params: SupplyLabourMonthlyTimesheetParams
+): Promise<SupplyLabourMonthlyTimesheetReport | null> {
+  try {
+    const { profile, supabase } = await requireModulePermission('attendance', 'read', params.companyId);
+    const companyId = params.companyId || profile.company_id;
+
+    if (!companyId || !params.month) return null;
+
+    const [yearStr, monthStr] = params.month.split('-');
+    const year = parseInt(yearStr, 10);
+    const monthNum = parseInt(monthStr, 10);
+    if (isNaN(year) || isNaN(monthNum) || monthNum < 1 || monthNum > 12) return null;
+
+    const daysInMonth = new Date(year, monthNum, 0).getDate();
+    const startDate = `${params.month}-01`;
+    const endDate = `${params.month}-${String(daysInMonth).padStart(2, '0')}`;
+
+    // 1. Fetch Supply Labour workers
+    const empQuery = supabase
+      .from('employees')
+      .select(`
+        id,
+        company_id,
+        emp_code,
+        name_en,
+        civil_id,
+        emergency_contact_phone,
+        supplier_name,
+        category,
+        basic_salary,
+        gross_salary,
+        bank_name,
+        bank_iban,
+        status,
+        designation
+      `)
+      .eq('company_id', companyId)
+      .eq('category', 'SUPPLY_LABOUR')
+      .order('name_en');
+
+    const { data: rawEmployees, error: empErr } = await empQuery;
+    if (empErr) {
+      console.error('[getSupplyLabourMonthlyTimesheet] Employee fetch error:', empErr);
+      return null;
+    }
+
+    const isIndependentHelper = (s?: string | null) => {
+      if (!s) return true;
+      const trimmed = s.trim().toLowerCase();
+      return trimmed === '' || trimmed === 'direct' || trimmed === '__none__';
+    };
+
+    // Filter employees based on labourType & agencyName
+    const filteredEmployees = (rawEmployees || []).filter((emp: any) => {
+      const independent = isIndependentHelper(emp.supplier_name);
+      if (params.labourType === 'independent') {
+        return independent;
+      }
+      if (params.labourType === 'agency') {
+        if (independent) return false;
+        if (params.agencyName && params.agencyName !== 'all') {
+          return (emp.supplier_name || '').trim().toLowerCase() === params.agencyName.trim().toLowerCase();
+        }
+        return true;
+      }
+      // 'all'
+      if (params.agencyName && params.agencyName !== 'all') {
+        return (emp.supplier_name || '').trim().toLowerCase() === params.agencyName.trim().toLowerCase();
+      }
+      return true;
+    });
+
+    if (filteredEmployees.length === 0) {
+      return {
+        month: params.month,
+        startDate,
+        endDate,
+        daysInMonth,
+        workers: [],
+        groups: [],
+        summary: {
+          total_workers: 0,
+          active_workers_with_hours: 0,
+          total_independent_workers: 0,
+          total_agency_workers: 0,
+          total_days_worked: 0,
+          total_regular_hours: 0,
+          total_normal_ot_hours: 0,
+          total_holiday_ot_hours: 0,
+          total_ot_hours: 0,
+          total_regular_cost: 0,
+          total_ot_cost: 0,
+          total_cost: 0,
+        },
+      };
+    }
+
+    const employeeIds = filteredEmployees.map((e: any) => e.id);
+
+    // 2. Fetch timesheets with pagination (batches of 1000)
+    const BATCH_SIZE = 1000;
+    let allTimesheets: any[] = [];
+    let page = 0;
+    let hasMore = true;
+
+    while (hasMore) {
+      let tsQuery = supabase
+        .from('timesheets')
+        .select(`
+          id,
+          employee_id,
+          project_id,
+          date,
+          day_type,
+          hours_worked,
+          overtime_hours,
+          reason,
+          projects(id, name)
+        `)
+        .eq('company_id', companyId)
+        .gte('date', startDate)
+        .lte('date', endDate)
+        .in('employee_id', employeeIds)
+        .range(page * BATCH_SIZE, (page + 1) * BATCH_SIZE - 1);
+
+      if (params.projectId && params.projectId !== 'all') {
+        tsQuery = tsQuery.eq('project_id', params.projectId);
+      }
+
+      const { data: pageData, error: pageErr } = await tsQuery;
+      if (pageErr) {
+        console.error('[getSupplyLabourMonthlyTimesheet] Timesheet query error:', pageErr);
+        break;
+      }
+
+      if (pageData && pageData.length > 0) {
+        allTimesheets = [...allTimesheets, ...pageData];
+        hasMore = pageData.length === BATCH_SIZE;
+        page++;
+      } else {
+        hasMore = false;
+      }
+    }
+
+    // Map timesheets by employee_id -> day (1-31)
+    const timesheetMap = new Map<string, Map<number, any>>();
+    allTimesheets.forEach((ts: any) => {
+      const empId = ts.employee_id;
+      if (!timesheetMap.has(empId)) {
+        timesheetMap.set(empId, new Map());
+      }
+      const dayNum = parseInt(ts.date.split('-')[2], 10);
+      timesheetMap.get(empId)!.set(dayNum, ts);
+    });
+
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    // 3. Process each worker
+    const workerTimesheets: SupplyLabourWorkerTimesheet[] = [];
+
+    for (const emp of filteredEmployees) {
+      const empTsMap = timesheetMap.get(emp.id) || new Map<number, any>();
+      const isIndependent = isIndependentHelper(emp.supplier_name);
+      const grossSalary = Number(emp.gross_salary || emp.basic_salary || 0);
+
+      // Supply Labour formulas:
+      // Regular hourly rate = gross_salary / 208 (26 days * 8 hours)
+      // Overtime hourly rate = gross_salary / 240 (Condition 6: no 1.25 multiplier)
+      const regularRate = grossSalary > 0 ? grossSalary / 208 : 0;
+      const otRate = grossSalary > 0 ? grossSalary / 240 : 0;
+
+      let daysWorked = 0;
+      let regularHours = 0;
+      let normalOtHours = 0;
+      let holidayOtHours = 0;
+      let absenceDays = 0;
+      const projectNamesSet = new Set<string>();
+      const dailyRecords: Record<number, SupplyLabourDailyRecord> = {};
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${params.month}-${String(day).padStart(2, '0')}`;
+        const dayDate = new Date(year, monthNum - 1, day);
+        const dayOfWeek = dayNames[dayDate.getDay()];
+
+        const ts = empTsMap.get(day);
+        if (ts) {
+          const hw = Number(ts.hours_worked || 0);
+          const ot = Number(ts.overtime_hours || 0);
+          const pName = ts.projects?.name || '';
+          if (pName) projectNamesSet.add(pName);
+
+          dailyRecords[day] = {
+            date: dateStr,
+            day,
+            day_of_week: dayOfWeek,
+            day_type: ts.day_type,
+            hours_worked: hw,
+            overtime_hours: ot,
+            project_id: ts.project_id || undefined,
+            project_name: pName,
+            reason: ts.reason || '',
+          };
+
+          if (ts.day_type === 'working_day') {
+            daysWorked += 1;
+            regularHours += hw;
+            normalOtHours += ot;
+          } else if (ts.day_type === 'working_holiday') {
+            daysWorked += 1;
+            regularHours += 8; // Standard 8 hours for working holiday
+            holidayOtHours += ot;
+          } else if (ts.day_type === 'holiday_overtime') {
+            holidayOtHours += ot;
+          } else if (ts.day_type === 'absent') {
+            absenceDays += 1;
+          }
+        } else {
+          dailyRecords[day] = {
+            date: dateStr,
+            day,
+            day_of_week: dayOfWeek,
+            day_type: undefined,
+            hours_worked: 0,
+            overtime_hours: 0,
+          };
+        }
+      }
+
+      const totalOtHours = normalOtHours + holidayOtHours;
+      const regularCost = regularHours * regularRate;
+      const otCost = totalOtHours * otRate;
+      const totalCost = regularCost + otCost;
+
+      workerTimesheets.push({
+        employee_id: emp.id,
+        emp_code: emp.emp_code || '',
+        name_en: emp.name_en || '',
+        civil_id: emp.civil_id || '',
+        contact_phone: emp.emergency_contact_phone || '',
+        supplier_name: isIndependent ? '' : (emp.supplier_name || '').trim(),
+        is_independent: isIndependent,
+        designation: emp.designation || 'Supply Labour',
+        gross_salary: grossSalary,
+        bank_name: emp.bank_name || '',
+        bank_iban: emp.bank_iban || '',
+        days_worked: daysWorked,
+        regular_hours: Math.round(regularHours * 10) / 10,
+        normal_ot_hours: Math.round(normalOtHours * 10) / 10,
+        holiday_ot_hours: Math.round(holidayOtHours * 10) / 10,
+        total_ot_hours: Math.round(totalOtHours * 10) / 10,
+        absence_days: absenceDays,
+        regular_rate: Math.round(regularRate * 1000) / 1000,
+        ot_rate: Math.round(otRate * 1000) / 1000,
+        regular_cost: Math.round(regularCost * 1000) / 1000,
+        ot_cost: Math.round(otCost * 1000) / 1000,
+        total_cost: Math.round(totalCost * 1000) / 1000,
+        projects: Array.from(projectNamesSet),
+        daily_records: dailyRecords,
+      });
+    }
+
+    // Filter by onlyWithHours if requested
+    const finalWorkers = params.onlyWithHours
+      ? workerTimesheets.filter(w => w.days_worked > 0 || w.total_ot_hours > 0)
+      : workerTimesheets;
+
+    // 4. Group by Agency / Independent
+    const groupMap = new Map<string, SupplyLabourWorkerTimesheet[]>();
+    finalWorkers.forEach(w => {
+      const gKey = w.is_independent ? '__INDEPENDENT__' : (w.supplier_name || 'Other Agency');
+      if (!groupMap.has(gKey)) {
+        groupMap.set(gKey, []);
+      }
+      groupMap.get(gKey)!.push(w);
+    });
+
+    const groups: SupplyLabourAgencyTimesheetGroup[] = [];
+
+    // Ensure Independent is first, then alphabetical agencies
+    const sortedKeys = Array.from(groupMap.keys()).sort((a, b) => {
+      if (a === '__INDEPENDENT__') return -1;
+      if (b === '__INDEPENDENT__') return 1;
+      return a.localeCompare(b);
+    });
+
+    for (const key of sortedKeys) {
+      const gWorkers = groupMap.get(key)!;
+      const isInd = key === '__INDEPENDENT__';
+      const agencyName = isInd ? 'Direct / Independent Labours' : key;
+
+      const gDays = gWorkers.reduce((acc, w) => acc + w.days_worked, 0);
+      const gRegHours = gWorkers.reduce((acc, w) => acc + w.regular_hours, 0);
+      const gNormOt = gWorkers.reduce((acc, w) => acc + w.normal_ot_hours, 0);
+      const gHolOt = gWorkers.reduce((acc, w) => acc + w.holiday_ot_hours, 0);
+      const gTotOt = gWorkers.reduce((acc, w) => acc + w.total_ot_hours, 0);
+      const gRegCost = gWorkers.reduce((acc, w) => acc + w.regular_cost, 0);
+      const gOtCost = gWorkers.reduce((acc, w) => acc + w.ot_cost, 0);
+      const gTotCost = gWorkers.reduce((acc, w) => acc + w.total_cost, 0);
+
+      groups.push({
+        agency_name: agencyName,
+        is_independent: isInd,
+        worker_count: gWorkers.length,
+        total_days_worked: gDays,
+        total_regular_hours: Math.round(gRegHours * 10) / 10,
+        total_normal_ot_hours: Math.round(gNormOt * 10) / 10,
+        total_holiday_ot_hours: Math.round(gHolOt * 10) / 10,
+        total_ot_hours: Math.round(gTotOt * 10) / 10,
+        total_regular_cost: Math.round(gRegCost * 1000) / 1000,
+        total_ot_cost: Math.round(gOtCost * 1000) / 1000,
+        total_cost: Math.round(gTotCost * 1000) / 1000,
+        workers: gWorkers,
+      });
+    }
+
+    // 5. Grand Summary
+    const totalWorkers = finalWorkers.length;
+    const activeWithHours = finalWorkers.filter(w => w.days_worked > 0 || w.total_ot_hours > 0).length;
+    const totalIndWorkers = finalWorkers.filter(w => w.is_independent).length;
+    const totalAgencyWorkers = finalWorkers.filter(w => !w.is_independent).length;
+    const totalDaysWorked = finalWorkers.reduce((acc, w) => acc + w.days_worked, 0);
+    const totalRegHours = finalWorkers.reduce((acc, w) => acc + w.regular_hours, 0);
+    const totalNormOt = finalWorkers.reduce((acc, w) => acc + w.normal_ot_hours, 0);
+    const totalHolOt = finalWorkers.reduce((acc, w) => acc + w.holiday_ot_hours, 0);
+    const totalOtHours = finalWorkers.reduce((acc, w) => acc + w.total_ot_hours, 0);
+    const totalRegCost = finalWorkers.reduce((acc, w) => acc + w.regular_cost, 0);
+    const totalOtCost = finalWorkers.reduce((acc, w) => acc + w.ot_cost, 0);
+    const totalCost = finalWorkers.reduce((acc, w) => acc + w.total_cost, 0);
+
+    return {
+      month: params.month,
+      startDate,
+      endDate,
+      daysInMonth,
+      workers: finalWorkers,
+      groups,
+      summary: {
+        total_workers: totalWorkers,
+        active_workers_with_hours: activeWithHours,
+        total_independent_workers: totalIndWorkers,
+        total_agency_workers: totalAgencyWorkers,
+        total_days_worked: totalDaysWorked,
+        total_regular_hours: Math.round(totalRegHours * 10) / 10,
+        total_normal_ot_hours: Math.round(totalNormOt * 10) / 10,
+        total_holiday_ot_hours: Math.round(totalHolOt * 10) / 10,
+        total_ot_hours: Math.round(totalOtHours * 10) / 10,
+        total_regular_cost: Math.round(totalRegCost * 1000) / 1000,
+        total_ot_cost: Math.round(totalOtCost * 1000) / 1000,
+        total_cost: Math.round(totalCost * 1000) / 1000,
+      },
+    };
+  } catch (err: any) {
+    console.error('[getSupplyLabourMonthlyTimesheet] Caught error:', err);
+    return null;
+  }
 }

@@ -285,4 +285,106 @@ describe('Supply Labour Module Tests', () => {
       expect(result.success).toBe(false);
     });
   });
+
+  describe('Monthly Timesheet Generation & Classification (Independent vs Agency)', () => {
+    const isIndependentWorker = (supplierName?: string | null) => {
+      if (!supplierName) return true;
+      const s = supplierName.trim().toLowerCase();
+      return s === '' || s === 'direct' || s === '__none__';
+    };
+
+    it('correctly classifies Independent Labours vs Agency Labours', () => {
+      expect(isIndependentWorker('')).toBe(true);
+      expect(isIndependentWorker(null)).toBe(true);
+      expect(isIndependentWorker(undefined)).toBe(true);
+      expect(isIndependentWorker('Direct')).toBe(true);
+      expect(isIndependentWorker('direct')).toBe(true);
+      expect(isIndependentWorker('__none__')).toBe(true);
+
+      expect(isIndependentWorker('Apex Manpower Services')).toBe(false);
+      expect(isIndependentWorker('Al Manahil Manpower')).toBe(false);
+    });
+
+    it('computes regular cost and overtime cost with exact Supply Labour rates', () => {
+      const grossSalary = 240; // 240 OMR/month
+      const regularHours = 208; // 26 days * 8 hrs
+      const normalOtHours = 18;
+      const holidayOtHours = 6;
+      const totalOtHours = normalOtHours + holidayOtHours; // 24 hrs
+
+      // Supply Labour formulas:
+      // Regular hourly rate = gross / 208
+      const regRate = grossSalary / 208;
+      // Overtime hourly rate = gross / 240 (Condition 6: no 1.25 multiplier)
+      const otRate = grossSalary / 240;
+
+      const regularCost = Math.round((regularHours * regRate) * 1000) / 1000;
+      const otCost = Math.round((totalOtHours * otRate) * 1000) / 1000;
+      const totalCost = Math.round((regularCost + otCost) * 1000) / 1000;
+
+      expect(regRate).toBeCloseTo(1.1538, 3);
+      expect(otRate).toBe(1.0); // 240 / 240 = 1.000 OMR/hr
+      expect(regularCost).toBe(240); // 208 * (240 / 208) = 240 OMR
+      expect(otCost).toBe(24.0); // 24 hrs * 1.000 OMR = 24.000 OMR
+      expect(totalCost).toBe(264.0); // 240 + 24 = 264.000 OMR
+    });
+
+    it('accurately groups workers by agency and calculates group subtotals', () => {
+      const workers = [
+        {
+          name: 'Worker 1',
+          supplier_name: '',
+          is_independent: true,
+          days_worked: 26,
+          reg_hours: 208,
+          ot_hours: 10,
+          gross: 180,
+          reg_cost: 180,
+          ot_cost: 10 * (180 / 240), // 7.5 OMR
+          total_cost: 187.5,
+        },
+        {
+          name: 'Worker 2',
+          supplier_name: 'Apex Manpower',
+          is_independent: false,
+          days_worked: 25,
+          reg_hours: 200,
+          ot_hours: 20,
+          gross: 240,
+          reg_cost: 200 * (240 / 208),
+          ot_cost: 20 * (240 / 240), // 20 OMR
+          total_cost: 200 * (240 / 208) + 20,
+        },
+        {
+          name: 'Worker 3',
+          supplier_name: 'Apex Manpower',
+          is_independent: false,
+          days_worked: 26,
+          reg_hours: 208,
+          ot_hours: 12,
+          gross: 240,
+          reg_cost: 240,
+          ot_cost: 12 * (240 / 240), // 12 OMR
+          total_cost: 252,
+        },
+      ];
+
+      // Independent Group
+      const indGroup = workers.filter(w => w.is_independent);
+      expect(indGroup.length).toBe(1);
+      expect(indGroup[0].ot_cost).toBe(7.5);
+      expect(indGroup[0].total_cost).toBe(187.5);
+
+      // Apex Manpower Group
+      const apexGroup = workers.filter(w => w.supplier_name === 'Apex Manpower');
+      expect(apexGroup.length).toBe(2);
+      const apexTotalDays = apexGroup.reduce((sum, w) => sum + w.days_worked, 0);
+      const apexTotalOt = apexGroup.reduce((sum, w) => sum + w.ot_hours, 0);
+      const apexTotalOtCost = apexGroup.reduce((sum, w) => sum + w.ot_cost, 0);
+
+      expect(apexTotalDays).toBe(51);
+      expect(apexTotalOt).toBe(32);
+      expect(apexTotalOtCost).toBe(32.0); // (20 + 12) * (240 / 240)
+    });
+  });
 });
