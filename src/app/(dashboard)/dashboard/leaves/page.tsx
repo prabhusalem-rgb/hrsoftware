@@ -32,7 +32,7 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command';
-import { Plus, Pencil, Trash2, Search, CalendarDays, Check, X, ShieldCheck, ArrowUpRight, Download, CalendarX, Info, UserCheck, FileDown, Paperclip } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, CalendarDays, Check, X, ShieldCheck, ArrowUpRight, Download, CalendarX, Info, UserCheck, FileDown, Paperclip, ChevronLeft, ChevronRight, Filter } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -77,6 +77,10 @@ export default function LeavesPage() {
   const { activeCompanyId, activeCompany } = useCompany();
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
   const [search, setSearch] = useState('');
+  const [requestsStatusFilter, setRequestsStatusFilter] = useState<LeaveStatus | 'all'>('all');
+  const [requestsPage, setRequestsPage] = useState<number>(1);
+  const [historyPage, setHistoryPage] = useState<number>(1);
+  const PAGE_SIZE = 25;
   const [employeeSearchOpen, setEmployeeSearchOpen] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -191,7 +195,37 @@ export default function LeavesPage() {
   const getEmpName = (id: string | undefined) => employees.find(e => e.id === id)?.name_en || id || 'Unknown';
   const getTypeName = (id: string | undefined) => leaveTypes.find(t => t.id === id)?.name || id || 'Unknown';
 
-  const filtered = leaves.filter(l => getEmpName(l.employee_id).toLowerCase().includes(search.toLowerCase()));
+  // Live status counts for leave requests
+  const statusCounts = useMemo(() => {
+    const counts = {
+      all: leaves.length,
+      pending: 0,
+      approved: 0,
+      rejected: 0,
+      cancelled: 0,
+    };
+    leaves.forEach(l => {
+      if (counts[l.status as LeaveStatus] !== undefined) {
+        counts[l.status as LeaveStatus]++;
+      }
+    });
+    return counts;
+  }, [leaves]);
+
+  const filtered = useMemo(() => {
+    return leaves.filter(l => {
+      const matchesSearch = !search.trim() || getEmpName(l.employee_id).toLowerCase().includes(search.toLowerCase());
+      const matchesStatus = requestsStatusFilter === 'all' || l.status === requestsStatusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [leaves, search, requestsStatusFilter, employees]);
+
+  const totalRequestsPages = Math.ceil(filtered.length / PAGE_SIZE) || 1;
+  const paginatedRequests = useMemo(() => {
+    const startIndex = (requestsPage - 1) * PAGE_SIZE;
+    return filtered.slice(startIndex, startIndex + PAGE_SIZE);
+  }, [filtered, requestsPage]);
+
   const filteredTypes = leaveTypes;
 
   // === LEAVE HISTORY FILTERING ===
@@ -226,6 +260,60 @@ export default function LeavesPage() {
 
     return result;
   }, [leaves, historyEmployeeId, historyStatusFilter, historySettlementFilter, historyDateFrom, historyDateTo]);
+
+  const totalHistoryPages = Math.ceil(filteredHistory.length / PAGE_SIZE) || 1;
+  const paginatedHistory = useMemo(() => {
+    const startIndex = (historyPage - 1) * PAGE_SIZE;
+    return filteredHistory.slice(startIndex, startIndex + PAGE_SIZE);
+  }, [filteredHistory, historyPage]);
+
+  // Pagination UI helper
+  const renderPaginationButtons = (
+    currentPage: number,
+    totalPages: number,
+    onPageChange: (p: number) => void
+  ) => {
+    const pages: (number | string)[] = [];
+    const maxVisible = 5;
+    if (totalPages <= maxVisible) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+    } else {
+      pages.push(1);
+      const start = Math.max(2, currentPage - 1);
+      const end = Math.min(totalPages - 1, currentPage + 1);
+
+      if (start > 2) pages.push('ellipsis-start');
+      for (let i = start; i <= end; i++) pages.push(i);
+      if (end < totalPages - 1) pages.push('ellipsis-end');
+
+      pages.push(totalPages);
+    }
+
+    return pages.map((page, idx) => {
+      if (typeof page === 'string') {
+        return (
+          <span key={`ellipsis-${idx}`} className="px-2 text-muted-foreground text-xs select-none">
+            •••
+          </span>
+        );
+      }
+      return (
+        <Button
+          key={page}
+          variant={currentPage === page ? 'default' : 'outline'}
+          size="sm"
+          className={`h-8 w-8 text-xs font-semibold rounded-lg transition-all ${
+            currentPage === page
+              ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+              : 'hover:bg-slate-100 text-slate-600'
+          }`}
+          onClick={() => onPageChange(page)}
+        >
+          {page}
+        </Button>
+      );
+    });
+  };
 
   // CSV Export helper
   const generateLeaveHistoryCSV = (data: Leave[], employees: Employee[], leaveTypes: LeaveType[]) => {
@@ -427,7 +515,14 @@ export default function LeavesPage() {
 
       <Tabs defaultValue="requests">
         <TabsList>
-          <TabsTrigger value="requests">Requests</TabsTrigger>
+          <TabsTrigger value="requests" className="gap-2">
+            Requests
+            {statusCounts.pending > 0 && (
+              <Badge className="h-5 px-1.5 text-[10px] font-bold bg-amber-500 hover:bg-amber-600 text-white border-0">
+                {statusCounts.pending}
+              </Badge>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
           <TabsTrigger value="balances">Balances</TabsTrigger>
           <TabsTrigger value="types">Leave Types</TabsTrigger>
@@ -435,10 +530,142 @@ export default function LeavesPage() {
 
         <TabsContent value="requests" className="mt-4">
           <Card className="border-0 shadow-sm">
-            <CardHeader className="pb-3">
-              <div className="relative max-w-xs">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input placeholder="Search by employee..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
+            <CardHeader className="pb-3 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {/* Search Input */}
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by employee name..."
+                    value={search}
+                    onChange={e => {
+                      setSearch(e.target.value);
+                      setRequestsPage(1);
+                    }}
+                    className="pl-9 h-9 text-xs rounded-xl"
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearch('');
+                        setRequestsPage(1);
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Status Dropdown Filter */}
+                <div className="w-full sm:w-52">
+                  <Select
+                    value={requestsStatusFilter}
+                    onValueChange={(val: any) => {
+                      setRequestsStatusFilter(val || 'all');
+                      setRequestsPage(1);
+                    }}
+                  >
+                    <SelectTrigger className="h-9 rounded-xl w-full text-xs">
+                      <SelectValue placeholder="All Statuses">
+                        {requestsStatusFilter === 'all'
+                          ? `All Statuses (${statusCounts.all})`
+                          : requestsStatusFilter === 'pending'
+                          ? `Pending (${statusCounts.pending})`
+                          : requestsStatusFilter === 'approved'
+                          ? `Approved (${statusCounts.approved})`
+                          : requestsStatusFilter === 'rejected'
+                          ? `Rejected (${statusCounts.rejected})`
+                          : `Cancelled (${statusCounts.cancelled})`}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">
+                        <span className="flex items-center justify-between w-full gap-2">
+                          <span>All Statuses</span>
+                          <span className="text-[10px] text-muted-foreground font-mono">({statusCounts.all})</span>
+                        </span>
+                      </SelectItem>
+                      <SelectItem value="pending">
+                        <span className="flex items-center justify-between w-full gap-2">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-amber-500" />
+                            Pending
+                          </span>
+                          <span className="text-[10px] text-amber-600 font-mono font-bold">({statusCounts.pending})</span>
+                        </span>
+                      </SelectItem>
+                      <SelectItem value="approved">
+                        <span className="flex items-center justify-between w-full gap-2">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                            Approved
+                          </span>
+                          <span className="text-[10px] text-emerald-600 font-mono font-bold">({statusCounts.approved})</span>
+                        </span>
+                      </SelectItem>
+                      <SelectItem value="rejected">
+                        <span className="flex items-center justify-between w-full gap-2">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-red-500" />
+                            Rejected
+                          </span>
+                          <span className="text-[10px] text-red-600 font-mono font-bold">({statusCounts.rejected})</span>
+                        </span>
+                      </SelectItem>
+                      <SelectItem value="cancelled">
+                        <span className="flex items-center justify-between w-full gap-2">
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-slate-400" />
+                            Cancelled
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-mono">({statusCounts.cancelled})</span>
+                        </span>
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Quick Status Filter Pills with live counters */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+                {(
+                  [
+                    { key: 'all', label: 'All Requests', count: statusCounts.all, dot: 'bg-slate-400' },
+                    { key: 'pending', label: 'Pending', count: statusCounts.pending, dot: 'bg-amber-500' },
+                    { key: 'approved', label: 'Approved', count: statusCounts.approved, dot: 'bg-emerald-500' },
+                    { key: 'rejected', label: 'Rejected', count: statusCounts.rejected, dot: 'bg-red-500' },
+                    { key: 'cancelled', label: 'Cancelled', count: statusCounts.cancelled, dot: 'bg-slate-400' },
+                  ] as const
+                ).map(pill => {
+                  const isActive = requestsStatusFilter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      onClick={() => {
+                        setRequestsStatusFilter(pill.key);
+                        setRequestsPage(1);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all shrink-0 ${
+                        isActive
+                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />
+                      <span>{pill.label}</span>
+                      <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
+                        isActive
+                          ? 'bg-white/20 text-white dark:bg-slate-900/20 dark:text-slate-900'
+                          : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}>
+                        {pill.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </CardHeader>
             <CardContent className="p-0">
@@ -452,7 +679,14 @@ export default function LeavesPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filtered.map((leave) => {
+                    {filtered.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center py-12 text-slate-500">
+                          No leave requests found matching your filter criteria.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      paginatedRequests.map((leave) => {
                       return (
                         <TableRow key={leave.id}>
                           <TableCell className="font-medium text-sm">{getEmpName(leave.employee_id)}</TableCell>
@@ -563,9 +797,48 @@ export default function LeavesPage() {
                           </div>
                         </TableCell>
                       </TableRow>
-                    )})}
+                    );
+                  }))}
                   </TableBody>
                 </Table>
+              </div>
+
+              {/* Requests Pagination Controls (25 records per page) */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-6 py-3.5 border-t bg-slate-50/50">
+                <p className="text-xs text-muted-foreground">
+                  Showing <span className="font-semibold text-foreground">{filtered.length === 0 ? 0 : (requestsPage - 1) * PAGE_SIZE + 1}</span> to{' '}
+                  <span className="font-semibold text-foreground">{Math.min(filtered.length, requestsPage * PAGE_SIZE)}</span> of{' '}
+                  <span className="font-semibold text-foreground">{filtered.length}</span> records
+                  <span className="text-[11px] text-muted-foreground ml-1.5">(25 per page)</span>
+                </p>
+
+                {totalRequestsPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg"
+                      onClick={() => setRequestsPage(p => Math.max(1, p - 1))}
+                      disabled={requestsPage === 1}
+                      title="Previous Page"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </Button>
+
+                    {renderPaginationButtons(requestsPage, totalRequestsPages, setRequestsPage)}
+
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg"
+                      onClick={() => setRequestsPage(p => Math.min(totalRequestsPages, p + 1))}
+                      disabled={requestsPage === totalRequestsPages}
+                      title="Next Page"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </Button>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -654,9 +927,19 @@ export default function LeavesPage() {
               {/* Filters Bar */}
               <div className="px-4 py-3 border-b bg-slate-50/50 flex flex-wrap gap-3 items-center">
                 {/* Status Filter */}
-                <Select value={historyStatusFilter} onValueChange={(v: any) => setHistoryStatusFilter(v)}>
+                <Select
+                  value={historyStatusFilter}
+                  onValueChange={(v: any) => {
+                    setHistoryStatusFilter(v);
+                    setHistoryPage(1);
+                  }}
+                >
                   <SelectTrigger className="w-[140px] h-8 text-xs">
-                    <SelectValue placeholder="All Statuses" />
+                    <SelectValue placeholder="All Statuses">
+                      {historyStatusFilter === 'all'
+                        ? 'All Statuses'
+                        : historyStatusFilter.charAt(0).toUpperCase() + historyStatusFilter.slice(1)}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Statuses</SelectItem>
@@ -668,9 +951,25 @@ export default function LeavesPage() {
                 </Select>
 
                 {/* Settlement Filter */}
-                <Select value={historySettlementFilter} onValueChange={(v: any) => setHistorySettlementFilter(v)}>
+                <Select
+                  value={historySettlementFilter}
+                  onValueChange={(v: any) => {
+                    setHistorySettlementFilter(v);
+                    setHistoryPage(1);
+                  }}
+                >
                   <SelectTrigger className="w-[160px] h-8 text-xs">
-                    <SelectValue placeholder="All Settlements" />
+                    <SelectValue placeholder="All Settlements">
+                      {historySettlementFilter === 'all'
+                        ? 'All Settlements'
+                        : historySettlementFilter === 'none'
+                        ? 'Not Settled'
+                        : historySettlementFilter === 'pending'
+                        ? 'Pending'
+                        : historySettlementFilter === 'settled'
+                        ? 'Settled'
+                        : 'Salary Hold'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Settlements</SelectItem>
@@ -689,7 +988,10 @@ export default function LeavesPage() {
                   <div className="w-[140px]">
                     <DatePickerInput
                       value={historyDateFrom}
-                      onChange={e => setHistoryDateFrom(e.target.value)}
+                      onChange={e => {
+                        setHistoryDateFrom(e.target.value);
+                        setHistoryPage(1);
+                      }}
                       className="h-8 text-xs w-full"
                     />
                   </div>
@@ -701,7 +1003,10 @@ export default function LeavesPage() {
                   <div className="w-[140px]">
                     <DatePickerInput
                       value={historyDateTo}
-                      onChange={e => setHistoryDateTo(e.target.value)}
+                      onChange={e => {
+                        setHistoryDateTo(e.target.value);
+                        setHistoryPage(1);
+                      }}
                       className="h-8 text-xs w-full"
                     />
                   </div>
@@ -716,6 +1021,7 @@ export default function LeavesPage() {
                       setHistorySettlementFilter('all');
                       setHistoryDateFrom('');
                       setHistoryDateTo('');
+                      setHistoryPage(1);
                     }}
                     className="h-8 text-xs"
                   >
@@ -780,7 +1086,14 @@ export default function LeavesPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredHistory.map((leave) => {
+                    {filteredHistory.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={8} className="text-center py-12 text-slate-500">
+                          No leave history records found matching your filters.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      paginatedHistory.map((leave) => {
                       const emp = employees.find(e => e.id === leave.employee_id);
                       const lt = leaveTypes.find(t => t.id === leave.leave_type_id);
                       return (
@@ -890,9 +1203,47 @@ export default function LeavesPage() {
                           </TableCell>
                         </TableRow>
                       );
-                    })}
+                    }))}
                   </TableBody>
                 </Table>
+              </div>
+
+              {/* History Pagination Controls (25 records per page) */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-6 py-3.5 border-t bg-slate-50/50">
+                <p className="text-xs text-muted-foreground">
+                  Showing <span className="font-semibold text-foreground">{filteredHistory.length === 0 ? 0 : (historyPage - 1) * PAGE_SIZE + 1}</span> to{' '}
+                  <span className="font-semibold text-foreground">{Math.min(filteredHistory.length, historyPage * PAGE_SIZE)}</span> of{' '}
+                  <span className="font-semibold text-foreground">{filteredHistory.length}</span> history records
+                  <span className="text-[11px] text-muted-foreground ml-1.5">(25 per page)</span>
+                </p>
+
+                {totalHistoryPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg"
+                      onClick={() => setHistoryPage(p => Math.max(1, p - 1))}
+                      disabled={historyPage === 1}
+                      title="Previous Page"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </Button>
+
+                    {renderPaginationButtons(historyPage, totalHistoryPages, setHistoryPage)}
+
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg"
+                      onClick={() => setHistoryPage(p => Math.min(totalHistoryPages, p + 1))}
+                      disabled={historyPage === totalHistoryPages}
+                      title="Next Page"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </Button>
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>

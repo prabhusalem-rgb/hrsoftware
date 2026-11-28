@@ -38,6 +38,8 @@ import {
   Check,
   Link2,
   Trash2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { useCompany } from '@/components/providers/CompanyProvider';
@@ -53,6 +55,8 @@ export default function LeaveRequestsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<LeaveRequestStatus | 'all'>('all');
   const [copied, setCopied] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 25;
 
   useEffect(() => {
     if (activeCompanyId) {
@@ -107,6 +111,12 @@ export default function LeaveRequestsPage() {
       return employeeName.includes(searchLower) || empCode.includes(searchLower) || sector.includes(searchLower);
     });
   }, [leaveRequests, search]);
+
+  const totalPages = Math.ceil(filteredRequests.length / PAGE_SIZE) || 1;
+  const paginatedRequests = useMemo(() => {
+    const startIndex = (currentPage - 1) * PAGE_SIZE;
+    return filteredRequests.slice(startIndex, startIndex + PAGE_SIZE);
+  }, [filteredRequests, currentPage]);
 
   // Show loading while company data is being fetched
   if (companyLoading) {
@@ -267,16 +277,37 @@ export default function LeaveRequestsPage() {
                     id="search"
                     placeholder="Search by employee name, code, or sector..."
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setCurrentPage(1);
+                    }}
                     className="pl-9"
                   />
                 </div>
               </div>
               <div className="w-full md:w-48">
                 <Label htmlFor="status">Status</Label>
-                <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as any)}>
+                <Select
+                  value={statusFilter}
+                  onValueChange={(v) => {
+                    setStatusFilter(v as any);
+                    setCurrentPage(1);
+                  }}
+                >
                   <SelectTrigger id="status">
-                    <SelectValue placeholder="All Status" />
+                    <SelectValue placeholder="All Status">
+                      {statusFilter === 'all'
+                        ? 'All Status'
+                        : statusFilter === 'pending'
+                        ? 'Pending'
+                        : statusFilter === 'hr_approved'
+                        ? 'HR Approved'
+                        : statusFilter === 'ops_approved'
+                        ? 'Ops Approved'
+                        : statusFilter === 'gm_approved'
+                        ? 'GM Approved'
+                        : 'Rejected'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Status</SelectItem>
@@ -310,7 +341,8 @@ export default function LeaveRequestsPage() {
                 No leave requests found
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+                <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -326,7 +358,7 @@ export default function LeaveRequestsPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredRequests.map((req) => {
+                    {paginatedRequests.map((req) => {
                       const days = getInclusiveDays(req.start_date, req.end_date);
                       const start = parseISO(req.start_date);
                       const end = parseISO(req.end_date);
@@ -394,7 +426,58 @@ export default function LeaveRequestsPage() {
                   </TableBody>
                 </Table>
               </div>
-            )}
+
+              {/* Pagination Controls */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 px-4 py-3.5 border-t bg-slate-50/50 mt-2">
+                <p className="text-xs text-slate-500">
+                  Showing <span className="font-semibold text-slate-800">{filteredRequests.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}</span> to{' '}
+                  <span className="font-semibold text-slate-800">{Math.min(filteredRequests.length, currentPage * PAGE_SIZE)}</span> of{' '}
+                  <span className="font-semibold text-slate-800">{filteredRequests.length}</span> requests
+                  <span className="text-[11px] text-slate-400 ml-1.5">(25 per page)</span>
+                </p>
+
+                {totalPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg"
+                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                      disabled={currentPage === 1}
+                      title="Previous Page"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </Button>
+
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+                      <Button
+                        key={page}
+                        variant={currentPage === page ? 'default' : 'outline'}
+                        size="sm"
+                        className={`h-8 w-8 text-xs font-semibold rounded-lg ${
+                          currentPage === page ? 'bg-slate-900 text-white' : 'text-slate-600'
+                        }`}
+                        onClick={() => setCurrentPage(page)}
+                      >
+                        {page}
+                      </Button>
+                    ))}
+
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg"
+                      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                      disabled={currentPage === totalPages}
+                      title="Next Page"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
           </CardContent>
         </Card>
       </div>
