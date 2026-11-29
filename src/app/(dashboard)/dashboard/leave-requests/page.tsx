@@ -56,7 +56,14 @@ export default function LeaveRequestsPage() {
   const [statusFilter, setStatusFilter] = useState<LeaveRequestStatus | 'all'>('all');
   const [copied, setCopied] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
+  const [origin, setOrigin] = useState('');
   const PAGE_SIZE = 25;
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setOrigin(window.location.origin);
+    }
+  }, []);
 
   useEffect(() => {
     if (activeCompanyId) {
@@ -133,7 +140,18 @@ export default function LeaveRequestsPage() {
 
   const getPublicLink = () => {
     if (!activeCompanyId) return '';
-    return `${window.location.origin}/leave-request/${activeCompanyId}`;
+    const base = origin || (typeof window !== 'undefined' ? window.location.origin : '');
+    return base ? `${base}/leave-request/${activeCompanyId}` : '';
+  };
+
+  const formatDateSafe = (dateStr?: string | null, fmt: string = 'dd/MM/yyyy') => {
+    if (!dateStr) return '—';
+    try {
+      const d = parseISO(dateStr);
+      return isNaN(d.getTime()) ? String(dateStr) : format(d, fmt);
+    } catch {
+      return String(dateStr);
+    }
   };
 
   const copyPublicLink = async () => {
@@ -360,8 +378,6 @@ export default function LeaveRequestsPage() {
                   <TableBody>
                     {paginatedRequests.map((req) => {
                       const days = getInclusiveDays(req.start_date, req.end_date);
-                      const start = parseISO(req.start_date);
-                      const end = parseISO(req.end_date);
 
                       return (
                         <TableRow key={req.id} className="cursor-pointer hover:bg-slate-50">
@@ -374,8 +390,8 @@ export default function LeaveRequestsPage() {
                           <TableCell>{req.leave_type}</TableCell>
                           <TableCell>
                             <div className="text-sm">
-                              <div>{format(start, 'dd/MM')}</div>
-                              <div className="text-slate-500">to {format(end, 'dd/MM/yyyy')}</div>
+                              <div>{formatDateSafe(req.start_date, 'dd/MM')}</div>
+                              <div className="text-slate-500">to {formatDateSafe(req.end_date, 'dd/MM/yyyy')}</div>
                             </div>
                           </TableCell>
                           <TableCell className="font-mono">{days}</TableCell>
@@ -389,7 +405,7 @@ export default function LeaveRequestsPage() {
                           </TableCell>
                           <TableCell>{getStatusBadge(req.status)}</TableCell>
                           <TableCell className="text-slate-500 text-sm">
-                            {format(parseISO(req.created_at), 'dd/MM/yyyy')}
+                            {formatDateSafe(req.created_at, 'dd/MM/yyyy')}
                           </TableCell>
                           <TableCell className="text-right">
                             <Button

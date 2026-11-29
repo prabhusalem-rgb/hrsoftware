@@ -13,30 +13,40 @@ export const metadata: Metadata = {
 };
 
 export default async function EmployeePortalPage() {
-  const session = await getCurrentPortalSession();
-  const companies = await getPortalCompanies();
+  try {
+    const session = await getCurrentPortalSession();
+    const companies = await getPortalCompanies();
 
-  // If there's an active session with company and employee
-  if (session.companyId && session.employeeId) {
-    const portalData = await getEmployeePortalData(session.companyId, session.employeeId);
+    // If there's an active session with company and employee
+    if (session.companyId && session.employeeId) {
+      const portalData = await getEmployeePortalData(session.companyId, session.employeeId);
 
-    if (!('error' in portalData)) {
-      return (
-        <PortalView
-          initialData={portalData}
-          companyId={session.companyId}
-          employeeId={session.employeeId}
-        />
-      );
+      if (!('error' in portalData)) {
+        return (
+          <PortalView
+            initialData={portalData}
+            companyId={session.companyId}
+            employeeId={session.employeeId}
+          />
+        );
+      }
     }
-  }
 
-  // Otherwise, render login card
-  return (
-    <LoginCard
-      companies={companies}
-      initialCompanyId={session.companyId || (companies.length > 0 ? companies[0].id : null)}
-    />
-  );
+    // Otherwise, render login card
+    return (
+      <LoginCard
+        companies={companies}
+        initialCompanyId={session.companyId || (companies.length > 0 ? companies[0].id : null)}
+      />
+    );
+  } catch (error) {
+    console.error('[EmployeePortalPage] Server render error:', error);
+    return (
+      <LoginCard
+        companies={[]}
+        initialCompanyId={null}
+      />
+    );
+  }
 }
 

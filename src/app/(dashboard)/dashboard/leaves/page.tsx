@@ -73,6 +73,16 @@ const settlementColors: Record<SettlementStatus, string> = {
   salary_hold: 'bg-red-100 text-red-700',
 };
 
+const safeFormatDate = (val: string | null | undefined, fmt = 'dd/MM/yyyy'): string => {
+  if (!val) return '—';
+  try {
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? String(val) : format(d, fmt);
+  } catch {
+    return String(val);
+  }
+};
+
 export default function LeavesPage() {
   const { activeCompanyId, activeCompany } = useCompany();
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
@@ -712,7 +722,7 @@ export default function LeavesPage() {
                           <TableCell>
                             {leave.return_date ? (
                               <Badge className="bg-blue-100 text-blue-700 border-0">
-                                Returned {format(new Date(leave.return_date), 'dd/MM/yyyy')}
+                                Returned {safeFormatDate(leave.return_date)}
                               </Badge>
                             ) : (
                               <Badge className={`${statusColors[leave.status]} border-0`}>{leave.status}</Badge>
@@ -1125,8 +1135,8 @@ export default function LeavesPage() {
                           </TableCell>
                           <TableCell className="text-sm">
                             <div className="flex flex-col">
-                              <span>{format(new Date(leave.start_date), 'dd/MM/yyyy')} — {format(new Date(leave.end_date), 'dd/MM/yyyy')}</span>
-                              <span className="text-[10px] text-slate-400">{format(new Date(leave.created_at), 'dd/MM/yyyy')}</span>
+                              <span>{safeFormatDate(leave.start_date)} — {safeFormatDate(leave.end_date)}</span>
+                              <span className="text-[10px] text-slate-400">{safeFormatDate(leave.created_at)}</span>
                             </div>
                           </TableCell>
                           <TableCell className="font-mono text-sm font-bold text-slate-700">{leave.days}</TableCell>
@@ -1138,7 +1148,7 @@ export default function LeavesPage() {
                           <TableCell>
                             {leave.return_date ? (
                               <Badge className="bg-blue-100 text-blue-700 border-0 rounded-lg px-2 py-0.5 text-[10px] font-bold">
-                                {format(new Date(leave.return_date), 'dd/MM/yyyy')}
+                                {safeFormatDate(leave.return_date)}
                               </Badge>
                             ) : leave.status === 'approved' ? (
                               <Badge variant="outline" className="border-amber-300 text-amber-700 bg-amber-50/50 rounded-lg px-2 py-0.5 text-[10px] font-medium">
