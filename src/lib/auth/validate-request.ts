@@ -7,6 +7,7 @@
 
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { getAdminClient } from '@/lib/supabase/admin';
 
 export async function validateRequest() {
   const cookieStore = await cookies();
@@ -38,29 +39,25 @@ export async function validateRequest() {
     return { request: null };
   }
 
-  // Fetch user profile from profiles table using service role
-  const supabaseAdmin = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) => {
-            cookieStore.set(name, value, options);
-          });
-        },
-      },
-    }
-  );
+  // Fetch user profile from profiles table using admin client if available, else user client
+  let profile = null;
+  const adminClient = getAdminClient();
+  const clientToUse = adminClient || supabase;
 
-  const { data: profile } = await supabaseAdmin
-    .from('profiles')
-    .select('id, full_name, email, role, company_id')
-    .eq('id', user.id)
-    .single();
+  try {
+    const { data, error: profileErr } = await clientToUse
+      .from('profiles')
+      .select('id, full_name, email, role, company_id')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    if (profileErr) {
+      console.warn('[ValidateRequest] Profile query issue:', profileErr.message);
+    }
+    profile = data;
+  } catch (err: any) {
+    console.warn('[ValidateRequest] Error fetching profile:', err?.message);
+  }
 
   if (!profile) {
     console.warn('[ValidateRequest] Profile not found for user:', user.id, user.email);

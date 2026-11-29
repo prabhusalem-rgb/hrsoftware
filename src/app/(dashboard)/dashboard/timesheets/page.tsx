@@ -159,13 +159,15 @@ export default function TimesheetsDashboard() {
   const projects = projectsQuery.data || [];
   const stats = statsQuery.data;
 
-  // Load link on mount
+  // Load link when navigating to reports-link tab or when company changes
   useEffect(() => {
     if (activeCompanyId) {
-      loadLink();
+      if (activeTab === 'reports-link') {
+        loadLink();
+      }
       setLoading(false);
     }
-  }, [activeCompanyId]);
+  }, [activeCompanyId, activeTab]);
 
   const loadLink = async () => {
     try {

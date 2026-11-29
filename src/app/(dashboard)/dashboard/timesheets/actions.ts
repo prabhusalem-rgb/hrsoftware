@@ -685,18 +685,27 @@ export async function getEmployees(companyId: string) {
  * Get the active timesheet link for a company.
  */
 export async function getActiveTimesheetLink(companyId: string) {
-  const { supabase } = await requireModulePermission('attendance', 'read', companyId);
-  const { data, error } = await supabase
-    .from('timesheet_links')
-    .select('*')
-    .eq('company_id', companyId)
-    .eq('is_active', true)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  try {
+    if (!companyId) return null;
+    const { supabase } = await requireModulePermission('attendance', 'read', companyId);
+    const { data, error } = await supabase
+      .from('timesheet_links')
+      .select('*')
+      .eq('company_id', companyId)
+      .eq('is_active', true)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-  if (error) throw new Error(error.message);
-  return data;
+    if (error) {
+      console.warn('[getActiveTimesheetLink] Query error:', error.message);
+      return null;
+    }
+    return data;
+  } catch (err: any) {
+    console.warn('[getActiveTimesheetLink] Caught error:', err?.message);
+    return null;
+  }
 }
 
 /**
