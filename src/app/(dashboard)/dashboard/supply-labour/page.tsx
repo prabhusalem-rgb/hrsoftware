@@ -437,8 +437,32 @@ export default function SupplyLabourPage() {
     suppliers.forEach(s => {
       if (s) set.add(s.trim());
     });
+    if (formData.supplier_name && formData.supplier_name !== '__none__') {
+      set.add(formData.supplier_name.trim());
+    }
     return Array.from(set).sort();
-  }, [agencies, suppliers]);
+  }, [agencies, suppliers, formData.supplier_name]);
+
+  const workerAgencyItems = useMemo(() => {
+    const map: Record<string, string> = {
+      __none__: 'Direct / Independent (No Agency)'
+    };
+    allSupplierOptions.forEach(name => {
+      const agency = agencies.find(a => a.name.toLowerCase() === name.toLowerCase());
+      map[name] = `${name}${agency && agency.status === 'inactive' ? ' (Inactive)' : ''}`;
+    });
+    return map;
+  }, [allSupplierOptions, agencies]);
+
+  const workerStatusItems = useMemo<Record<string, string>>(() => ({
+    active: 'Active (Available on Timesheets)',
+    terminated: 'Inactive / Terminated',
+  }), []);
+
+  const agencyStatusItems = useMemo<Record<string, string>>(() => ({
+    active: 'Active',
+    inactive: 'Inactive',
+  }), []);
 
   // Filtered workers
   const filteredWorkers = useMemo(() => {
@@ -2259,12 +2283,13 @@ export default function SupplyLabourPage() {
                     </button>
                   </div>
                   <Select
+                    items={workerAgencyItems}
                     value={formData.supplier_name || '__none__'}
                     onValueChange={(val: string | null) => setFormData({ ...formData, supplier_name: (!val || val === '__none__') ? '' : val })}
                   >
                     <SelectTrigger className="rounded-xl h-10 w-full">
                       <SelectValue placeholder="Select supplier agency...">
-                        {formData.supplier_name ? formData.supplier_name : 'Direct / Independent (No Agency)'}
+                        {formData.supplier_name ? (workerAgencyItems[formData.supplier_name] || formData.supplier_name) : 'Direct / Independent (No Agency)'}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -2325,12 +2350,13 @@ export default function SupplyLabourPage() {
                 <div className="space-y-1.5">
                   <Label className="text-xs font-bold text-slate-700">Status</Label>
                   <Select
+                    items={workerStatusItems}
                     value={formData.status}
                     onValueChange={(val: string | null) => setFormData({ ...formData, status: (val as 'active' | 'terminated') || 'active' })}
                   >
                     <SelectTrigger className="h-10 rounded-xl w-full">
                       <SelectValue>
-                        {formData.status === 'active' ? 'Active (Available on Timesheets)' : 'Inactive / Terminated'}
+                        {workerStatusItems[formData.status] || 'Active (Available on Timesheets)'}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -2417,12 +2443,13 @@ export default function SupplyLabourPage() {
                 <div className="space-y-1.5">
                   <Label className="text-xs font-bold text-slate-700">Status</Label>
                   <Select
+                    items={agencyStatusItems}
                     value={agencyFormData.status}
                     onValueChange={(val: any) => setAgencyFormData({ ...agencyFormData, status: val || 'active' })}
                   >
                     <SelectTrigger className="h-10 rounded-xl w-full">
                       <SelectValue>
-                        {agencyFormData.status === 'active' ? 'Active' : 'Inactive'}
+                        {agencyStatusItems[agencyFormData.status] || 'Active'}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent>

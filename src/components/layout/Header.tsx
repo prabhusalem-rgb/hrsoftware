@@ -79,7 +79,7 @@ export function Header() {
         <Select value={activeCompanyId || undefined} onValueChange={(v) => v && setActiveCompanyId(v)}>
           <SelectTrigger className="w-[200px] h-9 bg-muted/50 border-0 focus:ring-primary/20">
             <SelectValue placeholder="Select company">
-              {availableCompanies.find(c => c.id.trim() === activeCompanyId?.trim())?.name_en || activeCompanyId || 'Select company'}
+              {availableCompanies.find(c => c?.id?.trim() === activeCompanyId?.trim())?.name_en || activeCompanyId || 'Select company'}
             </SelectValue>
           </SelectTrigger>
           <SelectContent align="end">

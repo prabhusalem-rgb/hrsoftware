@@ -512,7 +512,7 @@ export default function TimesheetsDashboard() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2">
                     <FileDown className="w-4 h-4 text-blue-500" />
-                    <div><p className="text-xs text-muted-foreground">Total Entries</p><p className="text-lg font-bold">{stats.totalEntries}</p></div>
+                    <div><p className="text-xs text-muted-foreground">Total Entries</p><p className="text-lg font-bold">{stats.totalEntries ?? 0}</p></div>
                   </div>
                 </CardContent>
               </Card>
@@ -520,7 +520,7 @@ export default function TimesheetsDashboard() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2">
                     <Clock className="w-4 h-4 text-emerald-500" />
-                    <div><p className="text-xs text-muted-foreground">Total Hours</p><p className="text-lg font-bold">{stats.totalHours.toFixed(1)}h</p></div>
+                    <div><p className="text-xs text-muted-foreground">Total Hours</p><p className="text-lg font-bold">{Number(stats.totalHours || 0).toFixed(1)}h</p></div>
                   </div>
                 </CardContent>
               </Card>
@@ -528,7 +528,7 @@ export default function TimesheetsDashboard() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2">
                     <TrendingUp className="w-4 h-4 text-amber-500" />
-                    <div><p className="text-xs text-muted-foreground">Overtime</p><p className="text-lg font-bold">{stats.overtimeHours.toFixed(1)}h</p></div>
+                    <div><p className="text-xs text-muted-foreground">Overtime</p><p className="text-lg font-bold">{Number(stats.overtimeHours || 0).toFixed(1)}h</p></div>
                   </div>
                 </CardContent>
               </Card>
@@ -536,7 +536,7 @@ export default function TimesheetsDashboard() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2">
                     <Users className="w-4 h-4 text-purple-500" />
-                    <div><p className="text-xs text-muted-foreground">Working Days</p><p className="text-lg font-bold">{stats.workingDays}</p></div>
+                    <div><p className="text-xs text-muted-foreground">Working Days</p><p className="text-lg font-bold">{stats.workingDays ?? 0}</p></div>
                   </div>
                 </CardContent>
               </Card>
@@ -544,7 +544,7 @@ export default function TimesheetsDashboard() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2">
                     <CalendarIcon className="w-4 h-4 text-cyan-500" />
-                    <div><p className="text-xs text-muted-foreground">Holidays</p><p className="text-lg font-bold">{stats.workingHolidays}</p></div>
+                    <div><p className="text-xs text-muted-foreground">Holidays</p><p className="text-lg font-bold">{stats.workingHolidays ?? 0}</p></div>
                   </div>
                 </CardContent>
               </Card>
@@ -552,7 +552,7 @@ export default function TimesheetsDashboard() {
                 <CardContent className="p-4">
                   <div className="flex items-center gap-2">
                     <FileDown className="w-4 h-4 text-red-500" />
-                    <div><p className="text-xs text-muted-foreground">Absent</p><p className="text-lg font-bold">{stats.absentDays}</p></div>
+                    <div><p className="text-xs text-muted-foreground">Absent</p><p className="text-lg font-bold">{stats.absentDays ?? 0}</p></div>
                   </div>
                 </CardContent>
               </Card>
@@ -645,14 +645,18 @@ export default function TimesheetsDashboard() {
 
                 {/* Project Filter */}
                 <Select
-                  value={selectedProjectId || ''}
-                  onValueChange={(v) => setSelectedProjectId(v || null)}
+                  value={selectedProjectId || 'all'}
+                  onValueChange={(v) => setSelectedProjectId(!v || v === 'all' ? null : v)}
                 >
                   <SelectTrigger className="w-[180px] h-9">
-                    <SelectValue placeholder="All Projects" />
+                    <SelectValue placeholder="All Projects">
+                      {selectedProjectId
+                        ? projects.find((p) => p.id === selectedProjectId)?.name || 'Project'
+                        : 'All Projects'}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="">All Projects</SelectItem>
+                    <SelectItem value="all">All Projects</SelectItem>
                     {projects.map((p) => (
                       <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
                     ))}
@@ -661,11 +665,15 @@ export default function TimesheetsDashboard() {
 
                 {/* Day Type Filter */}
                 <Select
-                  value={selectedDayType}
-                  onValueChange={(v) => setSelectedDayType(v)}
+                  value={selectedDayType || 'all'}
+                  onValueChange={(v) => setSelectedDayType(v || 'all')}
                 >
                   <SelectTrigger className="w-[140px] h-9">
-                    <SelectValue placeholder="All Types" />
+                    <SelectValue placeholder="All Types">
+                      {selectedDayType === 'all' || !selectedDayType
+                        ? 'All Types'
+                        : DayTypeLabels[selectedDayType as DayType] || selectedDayType}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Types</SelectItem>
