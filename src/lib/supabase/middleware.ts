@@ -48,6 +48,7 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith('/leave-request') ||
     pathname.startsWith('/portal') ||
     pathname.startsWith('/api/portal') ||
+    pathname.startsWith('/api/client-error') ||
     isPublicContractRenewalAPI ||
     isPublicTimesheetAPI ||
     isDebugDB ||
