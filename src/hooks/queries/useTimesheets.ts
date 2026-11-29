@@ -24,6 +24,8 @@ export function useTimesheets(params: {
   return useQuery<Timesheet[]>({
     queryKey: ['timesheets', companyId, { ...filters }],
     queryFn: async () => {
+      if (!companyId || !supabase) return [];
+
       const buildQuery = (disambiguate: boolean = true) => {
         const empEmbed = disambiguate
           ? 'employees!employee_id(name_en, emp_code, gross_salary)'

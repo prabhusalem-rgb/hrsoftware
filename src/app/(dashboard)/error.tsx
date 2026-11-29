@@ -54,7 +54,7 @@ export default function DashboardError({
       <p className="text-muted-foreground text-sm max-w-md mb-2">
         {error?.message || 'An error occurred while loading this section.'}
       </p>
-      {error?.digest && (
+      {error?.digest ? (
         <div className="flex items-center gap-2 mb-6">
           <p className="text-xs font-mono bg-muted px-3 py-1.5 rounded-lg text-muted-foreground select-all">
             Digest: {error.digest}
@@ -69,11 +69,14 @@ export default function DashboardError({
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
           </Button>
         </div>
-      )}
-      <div className="flex items-center gap-3">
+      ) : null}
+      <div className="flex flex-wrap items-center justify-center gap-3">
         <Button onClick={() => reset()} className="gap-2">
           <RefreshCw className="w-4 h-4" />
           Try Again
+        </Button>
+        <Button variant="outline" onClick={() => { if (typeof window !== 'undefined') window.location.reload(); }}>
+          Reload Page
         </Button>
         <Button variant="outline" onClick={() => { if (typeof window !== 'undefined') window.location.href = '/dashboard'; }}>
           Return to Dashboard Home

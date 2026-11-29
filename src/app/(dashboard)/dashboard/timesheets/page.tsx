@@ -50,12 +50,9 @@ import { CalendarIcon, Copy, Link as LinkIcon, Plus, RefreshCw, Search, Download
 import { toast } from 'sonner';
 import { format, isWithinInterval, parseISO } from 'date-fns';
 import {
-  getTimesheets,
-  getTimesheetStats,
   createTimesheet,
   updateTimesheet,
   deleteTimesheet,
-  getProjects,
   createProject,
   updateProject,
   deleteProject,
@@ -78,7 +75,7 @@ const dayTypeColors: Record<string, string> = {
 
 export default function TimesheetsDashboard() {
   const queryClient = useQueryClient();
-  const { activeCompanyId, profile, hasPermission } = useCompany();
+  const { activeCompanyId, profile, hasPermission, loading: companyLoading } = useCompany();
   const isSuperAdmin = profile?.role === 'super_admin';
   const isForeman = profile?.role === 'foreman';
   const canCreate = isSuperAdmin || isForeman || hasPermission('attendance', 'create');
@@ -161,13 +158,13 @@ export default function TimesheetsDashboard() {
 
   // Load link when navigating to reports-link tab or when company changes
   useEffect(() => {
-    if (activeCompanyId) {
-      if (activeTab === 'reports-link') {
+    if (!companyLoading) {
+      if (activeCompanyId && activeTab === 'reports-link') {
         loadLink();
       }
       setLoading(false);
     }
-  }, [activeCompanyId, activeTab]);
+  }, [companyLoading, activeCompanyId, activeTab]);
 
   const loadLink = async () => {
     try {
