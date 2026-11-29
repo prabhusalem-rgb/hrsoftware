@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { AlertCircle, RefreshCw } from 'lucide-react';
+import { AlertCircle, RefreshCw, Copy, Check } from 'lucide-react';
 
 export default function ErrorBoundary({
   error,
@@ -11,9 +11,39 @@ export default function ErrorBoundary({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
+
   useEffect(() => {
     console.error('[AppError]', error);
+    // Automatically report the error & digest to /api/client-error
+    if (typeof window !== 'undefined') {
+      fetch('/api/client-error', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          error_type: 'frontend_error',
+          message: error.message || 'Server Components render error',
+          stack_trace: `${error.stack || ''}\nDigest: ${error.digest || 'none'}`,
+          route: window.location.pathname || 'app',
+          method: 'CLIENT',
+          severity: 'high',
+          context: {
+            digest: error.digest,
+            url: window.location.href,
+          },
+        }),
+      }).catch(() => {});
+    }
   }, [error]);
+
+  const handleCopyDigest = async () => {
+    if (!error?.digest) return;
+    try {
+      await navigator.clipboard.writeText(error.digest);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
 
   return (
     <div className="min-h-[60vh] flex items-center justify-center p-6">
@@ -26,9 +56,20 @@ export default function ErrorBoundary({
           {error?.message || 'An error occurred while loading this page.'}
         </p>
         {error?.digest && (
-          <p className="text-xs font-mono bg-muted p-2 rounded text-muted-foreground break-all">
-            Digest: {error.digest}
-          </p>
+          <div className="flex items-center justify-center gap-2">
+            <p className="text-xs font-mono bg-muted p-2 rounded text-muted-foreground break-all select-all">
+              Digest: {error.digest}
+            </p>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7 text-muted-foreground hover:text-foreground"
+              onClick={handleCopyDigest}
+              title="Copy Digest"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            </Button>
+          </div>
         )}
         <div className="pt-2 flex justify-center gap-3">
           <Button onClick={() => reset()} className="gap-2">
