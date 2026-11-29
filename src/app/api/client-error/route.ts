@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { getAdminClient } from '@/lib/supabase/admin';
 import { logException } from '@/lib/audit/exception-logger.server';
 
 /**
@@ -33,7 +34,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { error_type, message, stack_trace, route, method, severity, context } = body;
 
-    // Use the centralized exception logger
+    // Use the centralized exception logger with admin client so RLS never drops error reports
     await logException({
       user_id: userId,
       company_id: companyId,
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
       method: method || 'CLIENT',
       severity: severity || 'medium',
       context,
-    });
+    }, (getAdminClient() as any) || supabase);
 
     // Return 200 even if logging had issues - we don't want to block the client
     return NextResponse.json({ received: true }, { status: 200 });

@@ -603,13 +603,21 @@ export default function TimesheetsDashboard() {
                       {selectedEmployeeId ? (
                         <>
                           {employees.find((e) => e.id === selectedEmployeeId)?.name_en}
-                          <button
-                            type="button"
+                          <span
+                            role="button"
+                            tabIndex={0}
                             onClick={(e) => { e.stopPropagation(); setSelectedEmployeeId(null); }}
-                            className="ml-1 hover:text-red-500"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setSelectedEmployeeId(null);
+                              }
+                            }}
+                            className="ml-1 hover:text-red-500 cursor-pointer"
                           >
                             ×
-                          </button>
+                          </span>
                         </>
                       ) : (
                         'All Employees'

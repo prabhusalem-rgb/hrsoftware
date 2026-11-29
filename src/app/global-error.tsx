@@ -11,6 +11,24 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     console.error('[GlobalError]', error);
+    if (typeof window !== 'undefined') {
+      fetch('/api/client-error', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          error_type: 'frontend_error',
+          message: error.message || 'Global Server Components render error',
+          stack_trace: `${error.stack || ''}\nDigest: ${error.digest || 'none'}`,
+          route: window.location.pathname || 'root',
+          method: 'CLIENT',
+          severity: 'critical',
+          context: {
+            digest: error.digest,
+            url: window.location.href,
+          },
+        }),
+      }).catch(() => {});
+    }
   }, [error]);
 
   return (
