@@ -7,6 +7,7 @@
 
 import { useState, useMemo, useEffect } from 'react';
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,6 +48,7 @@ import {
 import { useCompany } from '@/components/providers/CompanyProvider';
 import { useEmployees } from '@/hooks/queries/useEmployees';
 import { useLeaves } from '@/hooks/queries/useLeaves';
+import { useLeaveRequests } from '@/hooks/queries/useLeaveRequests';
 import { useLeaveTypes } from '@/hooks/queries/useLeaveTypes';
 import { useLeaveBalances } from '@/hooks/queries/useLeaveBalances';
 import { useLeaveMutations } from '@/hooks/queries/useLeaveMutations';
@@ -84,6 +86,7 @@ const safeFormatDate = (val: string | null | undefined, fmt = 'dd/MM/yyyy'): str
 };
 
 export default function LeavesPage() {
+  const router = useRouter();
   const { activeCompanyId, activeCompany } = useCompany();
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
   const [search, setSearch] = useState('');
@@ -128,6 +131,7 @@ export default function LeavesPage() {
 
   const { data: employeesData = [] } = useEmployees({ companyId: activeCompanyId });
   const { data: leavesData = [], isLoading: leavesLoading } = useLeaves(activeCompanyId);
+  const { data: externalLeaveRequests = [] } = useLeaveRequests(activeCompanyId);
   const { data: typesData = [], isLoading: typesLoading } = useLeaveTypes(activeCompanyId);
   // All balances (used for form validation)
   const { data: allBalances = [], isLoading: balancesLoading } = useLeaveBalances(activeCompanyId, selectedYear);
@@ -206,10 +210,16 @@ export default function LeavesPage() {
   const getTypeName = (id: string | undefined) => leaveTypes.find(t => t.id === id)?.name || id || 'Unknown';
 
   // Live status counts for leave requests
+  const pendingExternalRequests = useMemo(() => {
+    return (externalLeaveRequests || []).filter((r: any) =>
+      r.status === 'pending' || r.status === 'hr_approved' || r.status === 'ops_approved'
+    );
+  }, [externalLeaveRequests]);
+
   const statusCounts = useMemo(() => {
     const counts = {
-      all: leaves.length,
-      pending: 0,
+      all: leaves.length + pendingExternalRequests.length,
+      pending: pendingExternalRequests.length,
       approved: 0,
       rejected: 0,
       cancelled: 0,
@@ -220,15 +230,33 @@ export default function LeavesPage() {
       }
     });
     return counts;
-  }, [leaves]);
+  }, [leaves, pendingExternalRequests]);
 
   const filtered = useMemo(() => {
-    return leaves.filter(l => {
+    const matchingLeaves = leaves.filter(l => {
       const matchesSearch = !search.trim() || getEmpName(l.employee_id).toLowerCase().includes(search.toLowerCase());
       const matchesStatus = requestsStatusFilter === 'all' || l.status === requestsStatusFilter;
       return matchesSearch && matchesStatus;
     });
-  }, [leaves, search, requestsStatusFilter, employees]);
+
+    const includeExternal = requestsStatusFilter === 'all' || requestsStatusFilter === 'pending';
+    if (!includeExternal || pendingExternalRequests.length === 0) {
+      return matchingLeaves;
+    }
+
+    const matchingExternal = pendingExternalRequests
+      .filter((r: any) => {
+        if (!search.trim()) return true;
+        const empName = r.employee?.name_en || getEmpName(r.employee_id);
+        return empName.toLowerCase().includes(search.toLowerCase());
+      })
+      .map((r: any) => ({
+        ...r,
+        isExternalRequest: true,
+      }));
+
+    return [...matchingExternal, ...matchingLeaves];
+  }, [leaves, pendingExternalRequests, search, requestsStatusFilter, employees]);
 
   const totalRequestsPages = Math.ceil(filtered.length / PAGE_SIZE) || 1;
   const paginatedRequests = useMemo(() => {
@@ -696,7 +724,66 @@ export default function LeavesPage() {
                         </TableCell>
                       </TableRow>
                     ) : (
-                      paginatedRequests.map((leave) => {
+                      paginatedRequests.map((leave: any) => {
+                      if (leave.isExternalRequest) {
+                        const empName = leave.employee?.name_en || getEmpName(leave.employee_id);
+                        const statusLabel =
+                          leave.status === 'pending'
+                            ? 'pending'
+                            : leave.status === 'hr_approved'
+                            ? 'HR Approved'
+                            : 'Ops Approved';
+                        return (
+                          <TableRow key={`req-${leave.id}`}>
+                            <TableCell className="font-medium text-sm">
+                              <div className="flex flex-col gap-0.5">
+                                <span>{empName}</span>
+                                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-normal">
+                                  Leave Request
+                                </span>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-col gap-1 items-start">
+                                <Badge variant="outline">{leave.leave_type}</Badge>
+                                {leave.attachment_url && (
+                                  <a
+                                    href={leave.attachment_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 hover:underline"
+                                    title={leave.attachment_name || 'View Attachment'}
+                                  >
+                                    <Paperclip className="w-3 h-3" />
+                                    <span className="truncate max-w-[120px]">{leave.attachment_name || 'Attachment'}</span>
+                                  </a>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-sm">{leave.start_date} → {leave.end_date}</TableCell>
+                            <TableCell className="text-sm font-medium">{leave.days}</TableCell>
+                            <TableCell>
+                              <Badge className="bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 border-0">
+                                {statusLabel}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <span className="text-xs text-muted-foreground">—</span>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-8 px-2.5 text-xs gap-1"
+                                onClick={() => router.push(`/dashboard/leave-requests/${leave.id}/view`)}
+                              >
+                                Review
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      }
                       return (
                         <TableRow key={leave.id}>
                           <TableCell className="font-medium text-sm">{getEmpName(leave.employee_id)}</TableCell>
@@ -725,12 +812,12 @@ export default function LeavesPage() {
                                 Returned {safeFormatDate(leave.return_date)}
                               </Badge>
                             ) : (
-                              <Badge className={`${statusColors[leave.status]} border-0`}>{leave.status}</Badge>
+                              <Badge className={`${statusColors[leave.status as LeaveStatus]} border-0`}>{leave.status}</Badge>
                             )}
                           </TableCell>
                           <TableCell>
                             {leave.settlement_status !== 'none' && (
-                              <Badge className={`${settlementColors[leave.settlement_status]} border-0`}>{leave.settlement_status.replace('_', ' ')}</Badge>
+                              <Badge className={`${settlementColors[leave.settlement_status as SettlementStatus]} border-0`}>{leave.settlement_status.replace('_', ' ')}</Badge>
                             )}
                           </TableCell>
                           <TableCell className="text-right">
