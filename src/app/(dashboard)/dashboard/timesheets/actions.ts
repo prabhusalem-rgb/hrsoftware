@@ -303,7 +303,7 @@ export async function updateTimesheet(id: string, formData: z.infer<typeof times
     .eq('id', id)
     .select(`
       *,
-      employees(name_en, emp_code),
+      employees!employee_id(name_en, emp_code),
       projects(name)
     `)
     .single();
