@@ -66,7 +66,10 @@ export default function PayrollPage() {
   const { activeCompanyId, activeCompany, userId } = useCompany();
   const supabase = createClient();
   const employeesQuery = useEmployees({ companyId: activeCompanyId });
-  const employees: Employee[] = (employeesQuery.data ?? []) as Employee[];
+  const employees: Employee[] = useMemo(
+    () => ((employeesQuery.data ?? []) as Employee[]).filter((e) => e.category !== 'SUPPLY_LABOUR'),
+    [employeesQuery.data]
+  );
   const attendanceQuery = useAttendance(activeCompanyId);
   const attendanceData = (attendanceQuery.data ?? []) as any[];
   const loansQuery = useLoans(activeCompanyId);
