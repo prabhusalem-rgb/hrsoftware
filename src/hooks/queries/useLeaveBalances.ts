@@ -15,26 +15,46 @@ export function useLeaveBalances(companyId: string, year?: number, employeeId?: 
         return [];
       }
 
-      let query = supabase
-        .from('leave_balances')
-        .select(`
-          *,
-          leave_type:leave_type_id(id, name)
-        `)
-        .eq('company_id', companyId)
-        .eq('year', targetYear);
+      const allData: LeaveBalance[] = [];
+      let from = 0;
+      const pageSize = 1000;
+      let hasMore = true;
 
-      if (employeeId) {
-        query = query.eq('employee_id', employeeId);
+      while (hasMore) {
+        let query = supabase
+          .from('leave_balances')
+          .select(`
+            *,
+            leave_type:leave_type_id(id, name)
+          `)
+          .eq('company_id', companyId)
+          .eq('year', targetYear)
+          .order('id', { ascending: true })
+          .range(from, from + pageSize - 1);
+
+        if (employeeId) {
+          query = query.eq('employee_id', employeeId);
+        }
+
+        const { data, error } = await query;
+
+        if (error) {
+          console.error('[useLeaveBalances] Query error:', error);
+          throw new Error(error.message || 'Failed to fetch leave balances');
+        }
+
+        if (data && data.length > 0) {
+          allData.push(...(data as LeaveBalance[]));
+          from += pageSize;
+          if (data.length < pageSize) {
+            hasMore = false;
+          }
+        } else {
+          hasMore = false;
+        }
       }
 
-      const { data, error } = await query;
-
-      if (error) {
-        console.error('[useLeaveBalances] Query error:', error);
-        throw new Error(error.message || 'Failed to fetch leave balances');
-      }
-      return data as LeaveBalance[];
+      return allData;
     },
     enabled: !!companyId && companyId.length > 0,
     staleTime: 5 * 60 * 1000, // 5 minutes
