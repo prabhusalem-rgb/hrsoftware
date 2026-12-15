@@ -49,6 +49,7 @@ const reportTypes: { value: ReportType; label: string; description: string }[] =
   { value: 'turnover_retention', label: 'Turnover & Retention Report', description: 'Departure analysis and retention metrics' },
   { value: 'employee_turnover_log', label: 'Employee Turnover Log', description: 'Detailed history of employee separations' },
   { value: 'attendance_absenteeism', label: 'Attendance & Absenteeism Report', description: 'Attendance patterns and leave usage analysis' },
+  { value: 'leave_summary', label: 'Leave Balance Report', description: 'Employee leave entitlements, used days, carried forward, and remaining balances' },
   { value: 'onboarding_tracking', label: 'New Hire / Onboarding Report', description: 'Recent hires with onboarding status tracking' },
 
   // Payroll Reports
