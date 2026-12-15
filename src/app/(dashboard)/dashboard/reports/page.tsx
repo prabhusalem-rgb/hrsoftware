@@ -77,11 +77,37 @@ const reportTypes: { value: ReportType; label: string; description: string }[] =
 export default function ReportsPage() {
   const { activeCompanyId, activeCompany, loading: companyLoading } = useCompany();
   const [reportType, setReportType] = useState<ReportType>('payroll_register');
+  const [leaveAsOn, setLeaveAsOn] = useState<'today' | 'previous_month' | 'previous_year'>('today');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   });
   const today = new Date();
+
+  const { leaveTargetYear, leaveCutoffDate, leaveAsOnLabel } = useMemo(() => {
+    const now = new Date();
+    if (leaveAsOn === 'previous_month') {
+      const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+      return {
+        leaveTargetYear: prevMonthEnd.getFullYear(),
+        leaveCutoffDate: format(prevMonthEnd, 'yyyy-MM-dd'),
+        leaveAsOnLabel: `Previous Month (${format(prevMonthEnd, 'dd/MM/yyyy')})`,
+      };
+    }
+    if (leaveAsOn === 'previous_year') {
+      const prevYearEnd = new Date(now.getFullYear() - 1, 11, 31);
+      return {
+        leaveTargetYear: prevYearEnd.getFullYear(),
+        leaveCutoffDate: format(prevYearEnd, 'yyyy-MM-dd'),
+        leaveAsOnLabel: `Previous Year (${format(prevYearEnd, 'dd/MM/yyyy')})`,
+      };
+    }
+    return {
+      leaveTargetYear: now.getFullYear(),
+      leaveCutoffDate: format(now, 'yyyy-MM-dd'),
+      leaveAsOnLabel: `Today (${format(now, 'dd/MM/yyyy')})`,
+    };
+  }, [leaveAsOn]);
 
   // Fetch all required data
   const employeesQuery = useEmployees({ companyId: activeCompanyId });
@@ -100,7 +126,7 @@ export default function ReportsPage() {
   const leaves: Leave[] = (leavesQuery.data ?? []) as Leave[];
   const leavesLoading = leavesQuery.isLoading;
 
-  const leaveBalancesQuery = useLeaveBalances(activeCompanyId);
+  const leaveBalancesQuery = useLeaveBalances(activeCompanyId, leaveTargetYear);
   const leaveBalances: LeaveBalance[] = (leaveBalancesQuery.data ?? []) as LeaveBalance[];
   const leaveBalancesLoading = leaveBalancesQuery.isLoading;
 
@@ -422,20 +448,37 @@ export default function ReportsPage() {
 
       case 'leave_summary':
         return {
-          headers: ['Employee', 'Leave Type', 'Entitled', 'Used', 'Carried Forward', 'Balance'],
+          headers: ['Name', 'Nationality', 'Type of Leave', `Opening Balance (${leaveTargetYear})`, 'Availed', 'Balance'],
           rows: leaveBalances.map(b => {
             const emp = emps.find(e => e.id === b.employee_id);
             const leaveType = leaveTypes.find(lt => lt.id === b.leave_type_id);
+            const opening = Number(b.carried_forward || 0) + Number(b.entitled || 0);
+            let availed = Number(b.used || 0);
+            if (leaveAsOn === 'previous_month') {
+              const afterCutoffDays = leaves
+                .filter(
+                  l =>
+                    l.employee_id === b.employee_id &&
+                    l.leave_type_id === b.leave_type_id &&
+                    l.status === 'approved' &&
+                    l.start_date > leaveCutoffDate &&
+                    l.start_date.startsWith(`${leaveTargetYear}-`)
+                )
+                .reduce((sum, l) => sum + Number(l.days || 0), 0);
+              availed = Math.max(0, availed - afterCutoffDays);
+            }
+            const balance = opening - availed;
+            const fmtNum = (n: number) => Number(n.toFixed(2)).toString();
             return [
               emp?.name_en || b.employee_id,
+              emp?.nationality || '—',
               leaveType?.name || b.leave_type_id,
-              b.entitled.toString(),
-              b.used.toString(),
-              b.carried_forward.toString(),
-              b.balance.toString()
+              fmtNum(opening),
+              fmtNum(availed),
+              fmtNum(balance),
             ];
           }),
-          title: 'Leave Summary'
+          title: `Leave Balance Report — As on ${leaveAsOnLabel}`
         };
 
       case 'payout_summary': {
@@ -717,7 +760,7 @@ export default function ReportsPage() {
       default:
         return { headers: [], rows: [], title: 'Report Not Available' };
     }
-  }, [reportType, emps, employeeIds, activeCompanyId, today, selectedMonth, payrollRuns, payrollItems, loans, airTickets, leaves, leaveBalances, attendance, loanSchedules, heldPayrollItems]);
+  }, [reportType, emps, employeeIds, activeCompanyId, today, selectedMonth, payrollRuns, payrollItems, loans, airTickets, leaves, leaveBalances, leaveTypes, leaveAsOn, leaveTargetYear, leaveCutoffDate, leaveAsOnLabel, attendance, loanSchedules, heldPayrollItems]);
 
   // Show loading state AFTER all hooks are called
   if (loading) {
@@ -1002,6 +1045,27 @@ export default function ReportsPage() {
                 </SelectContent>
               </Select>
             </div>
+            {reportType === 'leave_summary' && (
+              <div className="space-y-1.5 min-w-[200px]">
+                <Label>Leave As On</Label>
+                <Select value={leaveAsOn} onValueChange={(v: 'today' | 'previous_month' | 'previous_year' | null) => { if (v) setLeaveAsOn(v); }}>
+                  <SelectTrigger>
+                    <SelectValue>
+                      {leaveAsOn === 'today'
+                        ? 'Today'
+                        : leaveAsOn === 'previous_month'
+                        ? 'Previous Month'
+                        : 'Previous Year'}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="today">Today</SelectItem>
+                    <SelectItem value="previous_month">Previous Month</SelectItem>
+                    <SelectItem value="previous_year">Previous Year</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             {/* Month selector for payroll reports */}
             {(reportType === 'payroll_register' || reportType === 'gl_payroll_mapping' || reportType === 'salary_hold_report') && (
               <div className="space-y-1.5 min-w-[150px]">
