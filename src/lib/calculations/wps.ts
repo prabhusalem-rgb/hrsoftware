@@ -44,17 +44,9 @@ function formatOMR(amount: number): string {
 /**
  * Format Employee ID (Civil ID) for WPS export
  * Bank Muscat requirement: numeric only, no leading zero padding
- * - If 8 digits already: use as-is
- * - If < 8 digits: keep original (no padding)
- * - If > 8 digits: truncate to first 8 digits
  */
 function formatEmployeeId(id: string | number): string {
-  const numeric = id.toString().replace(/[^0-9]/g, '');
-  if (numeric.length > 8) {
-    return numeric.substring(0, 8);
-  }
-  // Return numeric as-is — do NOT pad with leading zeros
-  return numeric;
+  return id.toString().replace(/[^0-9]/g, '');
 }
 
 /**
