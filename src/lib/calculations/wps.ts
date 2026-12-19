@@ -43,10 +43,14 @@ function formatOMR(amount: number): string {
 
 /**
  * Format Employee ID (Civil ID) for WPS export
- * Bank Muscat requirement: numeric only, no leading zero padding
+ * Bank Muscat requirement: numeric only, no leading zero padding, up to 12 digits
  */
 function formatEmployeeId(id: string | number): string {
-  return id.toString().replace(/[^0-9]/g, '');
+  const numeric = id.toString().replace(/[^0-9]/g, '');
+  if (numeric.length > 12) {
+    return numeric.substring(0, 12);
+  }
+  return numeric;
 }
 
 /**
