@@ -82,8 +82,8 @@ export function isValidEmployee(employee: Employee): boolean {
     // Bank Muscat requirement: Civil ID must NOT start with zero
     if (numericId[0] === '0') return false;
     const formattedId = formatEmployeeId(employee.civil_id);
-    // Must have at least 1 digit, max 8 (truncated if longer)
-    if (formattedId.length < 1 || formattedId.length > 8) return false;
+    // Must have at least 1 digit, max 12
+    if (formattedId.length < 1 || formattedId.length > 12) return false;
   } else if (employee.id_type === 'passport') {
     if (!employee.passport_no || employee.passport_no.trim() === '') return false;
   } else {
