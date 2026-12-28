@@ -21,23 +21,37 @@ function toMonthIndex(d: Date): number {
  * - Must have at least 6 months of total service to qualify for any entitlement
  * - Pro-rated for partial years based on actual months worked
  *
- * PROGRESSIVE ACCRUAL: For the current year, calculates accrued-to-date
- * using only FULLY COMPLETED months (current month excluded).
- * For past years, uses full-year calculation.
+ * PROGRESSIVE ACCRUAL:
+ * - For past years (or when `fullYear: true`): uses Dec 31 of `year` (full-year calculation)
+ * - For the current year: calculates accrued-to-date using only FULLY COMPLETED months (current month excluded)
+ * - For future years (`year > currentYear`, unless `fullYear: true`): returns 0 (0 months completed yet;
+ *   available leave at the start of a future year comes from `carried_forward` from the prior year)
  */
 export function calculateAnnualLeaveEntitlement(
   joinDate: string,
-  year: number
+  year: number,
+  options?: {
+    fullYear?: boolean;
+    referenceDate?: Date;
+  }
 ): number {
   const join = new Date(joinDate);
-  const now = new Date();
-  const isCurrentYear = year === now.getFullYear();
+  const now = options?.referenceDate ?? new Date();
+  const currentYear = now.getFullYear();
+  const fullYear = options?.fullYear ?? false;
+
+  // Future years have 0 completed months under progressive accrual
+  if (!fullYear && year > currentYear) {
+    return 0;
+  }
+
+  const isCurrentYear = !fullYear && year === currentYear;
   const yearStart = new Date(year, 0, 1);
   const yearEnd = new Date(year, 11, 31);
 
   // Progressive cutoff:
-  // - For CURRENT year: use LAST DAY OF PREVIOUS MONTH (only fully completed months)
-  // - For past/historical year: use year end (full entitlement)
+  // - For CURRENT year (non-fullYear): use LAST DAY OF PREVIOUS MONTH (only fully completed months)
+  // - For past/historical year (or fullYear): use year end (full entitlement)
   const cutoff = isCurrentYear
     ? new Date(now.getFullYear(), now.getMonth(), 0)  // last day of previous month
     : yearEnd;
@@ -75,10 +89,59 @@ export function calculateAnnualLeaveEntitlement(
 }
 
 /**
- * Carry-forward: max 30 days per Oman law
+ * Carry-forward: max 30 days per Oman law (statutory helper)
  */
 export function calculateCarryForward(unusedDays: number): number {
   return Math.min(unusedDays, 30);
+}
+
+/**
+ * First calendar year that rolls over `carried_forward` from `year - 1`.
+ * 2026 is the system's baseline year where `employees.opening_leave_balance` represents
+ * each employee's opening balance as of Jan 1, 2026.
+ */
+export const LEAVE_ROLLOVER_START_YEAR = 2027;
+
+/**
+ * Calculate annual leave carried_forward for `year` from `year - 1`'s ending balance.
+ * Company policy:
+ * - Rollover applies starting from `LEAVE_ROLLOVER_START_YEAR` (2027); earlier years use `openingLeaveBalance`
+ * - Uncapped positive rollover (HR manages expired days manually via `lapsed`)
+ * - Negative balances (overdrafts) also carry forward into the next year
+ * - Falls back to `openingLeaveBalance` ONLY when no prior-year balance record exists
+ */
+export function calculateCarryForwardFromPreviousYear(
+  previousYearRecord: {
+    entitled?: number | null;
+    carried_forward?: number | null;
+    used?: number | null;
+    lapsed?: number | null;
+  } | null | undefined,
+  openingLeaveBalance: number,
+  options?: {
+    /** Target calendar year being calculated (rollover only applies when >= LEAVE_ROLLOVER_START_YEAR) */
+    targetYear?: number;
+    /** Override prior year's entitled with its full-year entitlement (e.g., rolling into next year before Dec 31) */
+    priorYearFullEntitlement?: number;
+  }
+): number {
+  if (options?.targetYear !== undefined && options.targetYear < LEAVE_ROLLOVER_START_YEAR) {
+    return Math.round((Number(openingLeaveBalance) || 0) * 10) / 10;
+  }
+
+  if (!previousYearRecord) {
+    return Math.round((Number(openingLeaveBalance) || 0) * 10) / 10;
+  }
+
+  const prevEntitled = options?.priorYearFullEntitlement !== undefined
+    ? Number(options.priorYearFullEntitlement)
+    : Number(previousYearRecord.entitled || 0);
+  const prevCarried = Number(previousYearRecord.carried_forward || 0);
+  const prevUsed = Number(previousYearRecord.used || 0);
+  const prevLapsed = Number(previousYearRecord.lapsed || 0);
+
+  const endingBalance = prevEntitled + prevCarried - prevUsed - prevLapsed;
+  return Math.round(endingBalance * 10) / 10;
 }
 
 /**

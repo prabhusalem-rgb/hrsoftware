@@ -542,6 +542,23 @@ export function useLeaveMutations(companyId: string) {
         .eq('company_id', companyId)
         .eq('year', targetYear);
 
+      // Fetch prior year's balances to roll over Annual Leave carried_forward (uncapped, including negative balances)
+      const { data: previousYearBalances } = await supabase
+        .from('leave_balances')
+        .select('employee_id, leave_type_id, entitled, carried_forward, used, lapsed')
+        .eq('company_id', companyId)
+        .eq('year', targetYear - 1);
+
+      const prevBalanceMap = new Map<string, {
+        entitled?: number | null;
+        carried_forward?: number | null;
+        used?: number | null;
+        lapsed?: number | null;
+      }>();
+      (previousYearBalances || []).forEach((b: any) => {
+        prevBalanceMap.set(`${b.employee_id}_${b.leave_type_id}`, b);
+      });
+
       // Fetch approved leaves to ensure 'used' reflects actual approved leaves
       const { data: approvedLeaves } = await supabase
         .from('leaves')
@@ -570,21 +587,43 @@ export function useLeaveMutations(companyId: string) {
       });
 
       const upsertData = [];
-      const { calculateAnnualLeaveEntitlement } = await import('@/lib/calculations/leave');
+      const {
+        calculateAnnualLeaveEntitlement,
+        calculateCarryForwardFromPreviousYear,
+        LEAVE_ROLLOVER_START_YEAR,
+      } = await import('@/lib/calculations/leave');
 
       for (const emp of employees || []) {
         for (const lt of leaveTypes || []) {
           let entitled = 0;
+          let carried_forward = 0;
           const isAnnual = lt.name.toLowerCase().includes('annual');
+          const key = `${emp.id}_${lt.id}`;
 
           if (isAnnual) {
-            entitled = calculateAnnualLeaveEntitlement(emp.join_date, targetYear);
+            entitled = emp.join_date
+              ? calculateAnnualLeaveEntitlement(emp.join_date, targetYear)
+              : 0;
+
+            const prevBalance = targetYear >= LEAVE_ROLLOVER_START_YEAR ? prevBalanceMap.get(key) : undefined;
+            if (prevBalance) {
+              const priorYearFullEntitlement = emp.join_date
+                ? calculateAnnualLeaveEntitlement(emp.join_date, targetYear - 1, { fullYear: true })
+                : Number(prevBalance.entitled || 0);
+              carried_forward = calculateCarryForwardFromPreviousYear(
+                prevBalance,
+                emp.opening_leave_balance || 0,
+                { targetYear, priorYearFullEntitlement }
+              );
+            } else {
+              // Apply opening_leave_balance for baseline year (<= 2026) or when no prior-year balance exists
+              carried_forward = Math.round((Number(emp.opening_leave_balance) || 0) * 10) / 10;
+            }
           } else {
             entitled = lt.max_days || 0;
+            carried_forward = 0;
           }
 
-          const carried_forward = isAnnual ? (emp.opening_leave_balance || 0) : 0;
-          const key = `${emp.id}_${lt.id}`;
           const currentUsed = approvedDaysMap.has(key) ? approvedDaysMap.get(key)! : (usedMap.get(key) || 0);
           const currentLapsed = lapsedMap.get(key) || 0;
           const currentReason = reasonMap.get(key) || null;
@@ -661,6 +700,55 @@ export function useLeaveMutations(companyId: string) {
       if (error) {
         console.error('[updateLapsedLeave] Error:', error);
         throw new Error(error.message || 'Failed to update lapsed leave');
+      }
+
+      // Cascade carry-forward to any existing subsequent-year annual leave balance rows
+      if (data?.employee_id && data?.leave_type_id && data?.year) {
+        const { data: emp } = await supabase
+          .from('employees')
+          .select('join_date, opening_leave_balance')
+          .eq('id', data.employee_id)
+          .maybeSingle();
+
+        const { data: subsequentRows } = await supabase
+          .from('leave_balances')
+          .select('id, year, entitled, carried_forward, used, lapsed')
+          .eq('employee_id', data.employee_id)
+          .eq('leave_type_id', data.leave_type_id)
+          .gt('year', data.year)
+          .order('year', { ascending: true });
+
+        if (subsequentRows && subsequentRows.length > 0) {
+          const {
+            calculateAnnualLeaveEntitlement,
+            calculateCarryForwardFromPreviousYear,
+            LEAVE_ROLLOVER_START_YEAR,
+          } = await import('@/lib/calculations/leave');
+
+          let prevRow = data;
+          for (const nextRow of subsequentRows) {
+            if (nextRow.year !== prevRow.year + 1) break;
+            if (nextRow.year < LEAVE_ROLLOVER_START_YEAR) {
+              prevRow = nextRow;
+              continue;
+            }
+            const priorYearFullEntitlement = emp?.join_date
+              ? calculateAnnualLeaveEntitlement(emp.join_date, prevRow.year, { fullYear: true })
+              : Number(prevRow.entitled || 0);
+            const nextCarriedForward = calculateCarryForwardFromPreviousYear(
+              prevRow,
+              emp?.opening_leave_balance || 0,
+              { targetYear: nextRow.year, priorYearFullEntitlement }
+            );
+            const { data: updatedNext } = await supabase
+              .from('leave_balances')
+              .update({ carried_forward: nextCarriedForward })
+              .eq('id', nextRow.id)
+              .select()
+              .single();
+            prevRow = updatedNext || { ...nextRow, carried_forward: nextCarriedForward };
+          }
+        }
       }
 
       return data;

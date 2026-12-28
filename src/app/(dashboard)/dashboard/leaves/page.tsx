@@ -1522,7 +1522,7 @@ export default function LeavesPage() {
                             </div>
                           </TableCell>
                           <TableCell><Badge variant="outline" className="rounded-full px-3 py-0.5 text-[10px] font-bold">{getTypeName(bal.leave_type_id)}</Badge></TableCell>
-                          <TableCell className="font-mono text-sm font-bold text-slate-400">{carriedForward}</TableCell>
+                          <TableCell className={`font-mono text-sm font-bold ${carriedForward < 0 ? 'text-red-500' : 'text-slate-400'}`}>{carriedForward}</TableCell>
                           <TableCell className="font-mono text-sm font-bold">{bal.entitled}</TableCell>
                           <TableCell className="font-mono text-sm font-bold text-red-500">{bal.used}</TableCell>
                           <TableCell className="font-mono text-sm font-bold text-slate-700">
@@ -1545,11 +1545,14 @@ export default function LeavesPage() {
                           </TableCell>
                           <TableCell>
                             <div className="flex flex-col">
-                              <Badge className="bg-emerald-100 text-emerald-700 border-0 rounded-lg px-2 py-1 font-mono text-sm font-black w-fit">
+                              <Badge className={`${totalBalance < 0 ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700'} border-0 rounded-lg px-2 py-1 font-mono text-sm font-black w-fit`}>
                                 {typeof totalBalance === 'number' ? totalBalance.toFixed(1) : '0.0'}
                               </Badge>
                               {carriedForward > 0 && (
-                                <span className="text-[8px] font-black text-emerald-600 uppercase tracking-tighter mt-1 leading-none italic">Includes Opening Balance</span>
+                                <span className="text-[8px] font-black text-emerald-600 uppercase tracking-tighter mt-1 leading-none italic">Includes Carry-Forward</span>
+                              )}
+                              {carriedForward < 0 && (
+                                <span className="text-[8px] font-black text-red-600 uppercase tracking-tighter mt-1 leading-none italic">Includes Prior Deficit</span>
                               )}
                             </div>
                           </TableCell>
