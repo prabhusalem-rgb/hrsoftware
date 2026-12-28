@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   calculateAnnualLeaveEntitlement,
   calculateCarryForward,
+  calculateCarryForwardFromPreviousYear,
   calculateSickLeavePay,
   calculateLeaveEncashment,
   calculateLeaveDays,
@@ -70,6 +71,79 @@ describe('Leave Calculations', () => {
       // But progressive cutoff might apply - let's check
       const entitlement = calculateAnnualLeaveEntitlement(joinDate, currentYear);
       expect(entitlement).toBeGreaterThanOrEqual(0);
+    });
+
+    it('should return 0 for future years under progressive accrual', () => {
+      const refDec2026 = new Date('2026-12-28T00:00:00Z');
+      expect(calculateAnnualLeaveEntitlement('2024-01-01', 2027, { referenceDate: refDec2026 })).toBe(0);
+      expect(calculateAnnualLeaveEntitlement('2024-01-01', 2028, { referenceDate: refDec2026 })).toBe(0);
+    });
+
+    it('should return full-year entitlement when fullYear option is true', () => {
+      const refDec2026 = new Date('2026-12-28T00:00:00Z');
+      // Progressive in Dec 2026 only counts Jan-Nov = 11 * 2.5 = 27.5
+      expect(calculateAnnualLeaveEntitlement('2024-01-01', 2026, { referenceDate: refDec2026 })).toBe(27.5);
+      // Full-year for rollover into 2027 counts all 12 months = 30
+      expect(calculateAnnualLeaveEntitlement('2024-01-01', 2026, { fullYear: true, referenceDate: refDec2026 })).toBe(30);
+    });
+  });
+
+  describe('calculateCarryForwardFromPreviousYear', () => {
+    it('should roll over full positive balance uncapped from prior year', () => {
+      const cf = calculateCarryForwardFromPreviousYear(
+        { entitled: 30, carried_forward: 15, used: 0, lapsed: 0 },
+        99 // ignored because prior year exists
+      );
+      expect(cf).toBe(45);
+    });
+
+    it('should carry forward negative balances (overdrafts) into next year', () => {
+      const cf = calculateCarryForwardFromPreviousYear(
+        { entitled: 30, carried_forward: 0, used: 33, lapsed: 0 },
+        10 // ignored because prior year exists
+      );
+      expect(cf).toBe(-3);
+    });
+
+    it('should subtract manually lapsed days from carried-forward balance', () => {
+      const cf = calculateCarryForwardFromPreviousYear(
+        { entitled: 30, carried_forward: 15, used: 5, lapsed: 10 },
+        0
+      );
+      expect(cf).toBe(30);
+    });
+
+    it('should use priorYearFullEntitlement when rolling over before year-end', () => {
+      // In Dec 2026, DB row has entitled=27.5 (Jan-Nov), but rollover into 2027 uses full-year 30.0
+      const cf = calculateCarryForwardFromPreviousYear(
+        { entitled: 27.5, carried_forward: 0, used: 0, lapsed: 0 },
+        0,
+        { priorYearFullEntitlement: 30 }
+      );
+      expect(cf).toBe(30);
+    });
+
+    it('should fall back to opening_leave_balance ONLY when no prior year exists', () => {
+      expect(calculateCarryForwardFromPreviousYear(null, 12.5, { targetYear: 2027 })).toBe(12.5);
+      expect(calculateCarryForwardFromPreviousYear(undefined, 0, { targetYear: 2027 })).toBe(0);
+      // When prior year exists with 0 ending balance in rollover year (>= 2027), opening_leave_balance must NOT be reused
+      expect(
+        calculateCarryForwardFromPreviousYear(
+          { entitled: 30, carried_forward: 0, used: 30, lapsed: 0 },
+          12.5,
+          { targetYear: 2027 }
+        )
+      ).toBe(0);
+    });
+
+    it('should preserve opening_leave_balance for baseline year 2026 even if a 2025 row exists', () => {
+      expect(
+        calculateCarryForwardFromPreviousYear(
+          { entitled: 30, carried_forward: 61, used: 0, lapsed: 0 },
+          61,
+          { targetYear: 2026 }
+        )
+      ).toBe(61);
     });
   });
 

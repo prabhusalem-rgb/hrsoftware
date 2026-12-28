@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 import { getAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import { revalidatePath } from 'next/cache';
-import { calculateAnnualLeaveEntitlement } from '@/lib/calculations/leave';
+import { calculateAnnualLeaveEntitlement, calculateCarryForwardFromPreviousYear } from '@/lib/calculations/leave';
 import { getDatesInMonth, isFriday } from '@/lib/attendance-calculations';
 import { format } from 'date-fns';
 import crypto from 'crypto';
@@ -416,35 +416,54 @@ export async function getEmployeePortalData(
   const annualLeaveType = allLeaveTypes.find(lt => lt.name.toLowerCase().includes('annual'));
   const sickLeaveType = allLeaveTypes.find(lt => lt.name.toLowerCase().includes('sick'));
 
-  // 3. Fetch Leave Balances for Target Year
+  // 3. Fetch Leave Balances for Target Year (and prior year for carry-forward rollover)
   const { data: balances, error: balError } = await admin
     .from('leave_balances')
     .select('*')
     .eq('employee_id', employeeId)
-    .eq('year', targetYear);
+    .in('year', [targetYear, targetYear - 1]);
 
   if (balError) {
     console.error('[getEmployeePortalData] Balance error:', balError);
   }
 
   // Calculate or retrieve Annual Leave balance
-  let annualBalanceRecord = (balances || []).find(b => b.leave_type_id === annualLeaveType?.id);
-  let theoreticalEntitlement = 30;
+  const annualBalanceRecord = (balances || []).find(
+    b => b.leave_type_id === annualLeaveType?.id && b.year === targetYear
+  );
+  const prevAnnualBalanceRecord = (balances || []).find(
+    b => b.leave_type_id === annualLeaveType?.id && b.year === targetYear - 1
+  );
+  let theoreticalEntitlement = 0;
 
   if (employee.join_date) {
     theoreticalEntitlement = calculateAnnualLeaveEntitlement(employee.join_date, targetYear);
   }
 
+  const priorYearFullEntitlement = prevAnnualBalanceRecord
+    ? (employee.join_date
+        ? calculateAnnualLeaveEntitlement(employee.join_date, targetYear - 1, { fullYear: true })
+        : Number(prevAnnualBalanceRecord.entitled || 0))
+    : undefined;
+
+  const fallbackCarriedForward = calculateCarryForwardFromPreviousYear(
+    prevAnnualBalanceRecord,
+    Number(employee.opening_leave_balance) || 0,
+    { targetYear, ...(priorYearFullEntitlement !== undefined ? { priorYearFullEntitlement } : {}) }
+  );
+
+  const resolvedEntitled = annualBalanceRecord?.entitled ?? theoreticalEntitlement;
+  const resolvedCarriedForward = annualBalanceRecord?.carried_forward ?? fallbackCarriedForward;
+  const resolvedUsed = annualBalanceRecord?.used ?? 0;
+  const resolvedLapsed = annualBalanceRecord?.lapsed ?? 0;
+
   const annualBalance = {
-    entitled: annualBalanceRecord?.entitled ?? theoreticalEntitlement,
-    carried_forward: annualBalanceRecord?.carried_forward ?? (Number(employee.opening_leave_balance) || 0),
-    used: annualBalanceRecord?.used ?? 0,
-    lapsed: annualBalanceRecord?.lapsed ?? 0,
+    entitled: resolvedEntitled,
+    carried_forward: resolvedCarriedForward,
+    used: resolvedUsed,
+    lapsed: resolvedLapsed,
     balance: annualBalanceRecord?.balance ?? (
-      (annualBalanceRecord?.entitled ?? theoreticalEntitlement) +
-      (annualBalanceRecord?.carried_forward ?? (Number(employee.opening_leave_balance) || 0)) -
-      (annualBalanceRecord?.used ?? 0) -
-      (annualBalanceRecord?.lapsed ?? 0)
+      Math.round((resolvedEntitled + resolvedCarriedForward - resolvedUsed - resolvedLapsed) * 10) / 10
     ),
     overdraftAllowed: 3.0,
   };
@@ -736,23 +755,39 @@ export async function submitPortalLeaveRequest(payload: {
   // Check Annual Leave balance limits
   if (isAnnualLeave) {
     const targetYear = sDate.getFullYear();
-    const { data: balanceRecord } = await admin
+    const { data: yearBalances } = await admin
       .from('leave_balances')
-      .select('balance, entitled, carried_forward, used, lapsed')
+      .select('year, balance, entitled, carried_forward, used, lapsed')
       .eq('employee_id', employeeId)
       .eq('leave_type_id', leaveTypeId)
-      .eq('year', targetYear)
-      .maybeSingle();
+      .in('year', [targetYear, targetYear - 1]);
+
+    const balanceRecord = (yearBalances || []).find(b => b.year === targetYear);
+    const prevBalanceRecord = (yearBalances || []).find(b => b.year === targetYear - 1);
 
     let availableDays = 0;
     if (balanceRecord) {
       availableDays = Number(balanceRecord.balance);
     } else {
-      // Theoretical
-      const { data: emp } = await admin.from('employees').select('join_date').eq('id', employeeId).single();
-      if (emp?.join_date) {
-        availableDays = calculateAnnualLeaveEntitlement(emp.join_date, targetYear);
-      }
+      const { data: emp } = await admin
+        .from('employees')
+        .select('join_date, opening_leave_balance')
+        .eq('id', employeeId)
+        .single();
+      const targetEntitled = emp?.join_date
+        ? calculateAnnualLeaveEntitlement(emp.join_date, targetYear)
+        : 0;
+      const priorYearFullEntitlement = prevBalanceRecord
+        ? (emp?.join_date
+            ? calculateAnnualLeaveEntitlement(emp.join_date, targetYear - 1, { fullYear: true })
+            : Number(prevBalanceRecord.entitled || 0))
+        : undefined;
+      const carriedForward = calculateCarryForwardFromPreviousYear(
+        prevBalanceRecord,
+        Number(emp?.opening_leave_balance) || 0,
+        { targetYear, ...(priorYearFullEntitlement !== undefined ? { priorYearFullEntitlement } : {}) }
+      );
+      availableDays = Math.round((targetEntitled + carriedForward) * 10) / 10;
     }
 
     const maxAllowed = availableDays + 3.0; // 3-day overdraft allowed for Annual Leave

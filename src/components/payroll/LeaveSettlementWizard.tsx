@@ -1,4 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { createClient } from '@/lib/supabase/client';
+import {
+  calculateAnnualLeaveEntitlement,
+  calculateCarryForwardFromPreviousYear,
+  LEAVE_ROLLOVER_START_YEAR,
+} from '@/lib/calculations/leave';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -112,23 +119,100 @@ export function LeaveSettlementWizard({ isOpen, onClose, employees, onProcess, p
     return new Date(selectedLeave.start_date).getFullYear();
   }, [selectedLeave]);
 
-  // Fetch balances for the specific employee and year
-  const { data: allBalances = [], isLoading: balancesLoading } = useLeaveBalances(
+  // Fetch balances for the specific employee and year (plus prior year for carry-forward rollover)
+  const queryClient = useQueryClient();
+  const syncedBalanceRef = useRef<Set<string>>(new Set());
+  const { data: allBalances = [], isLoading: currentYearBalancesLoading } = useLeaveBalances(
     companyId,
     leaveYear,
     selectedEmpId || undefined
   );
+  const { data: prevYearBalances = [], isLoading: prevYearBalancesLoading } = useLeaveBalances(
+    companyId,
+    leaveYear - 1,
+    selectedEmpId || undefined
+  );
+  const balancesLoading = currentYearBalancesLoading || prevYearBalancesLoading;
 
-  // Get balance for the leave's year (using leaveYear from useMemo above)
+  // Get balance for the leave's year and prior year
   const leaveYearBalances = allBalances.filter(b => b.year === leaveYear);
   const annualBalanceRecord = leaveYearBalances.find(b =>
     b.leave_type?.name?.toLowerCase().includes('annual')
   );
-  const annualBalance = annualBalanceRecord?.balance || 0;
+  const prevAnnualBalanceRecord = prevYearBalances.find(b =>
+    b.year === leaveYear - 1 && b.leave_type?.name?.toLowerCase().includes('annual')
+  );
+
+  const isRolloverYear = leaveYear >= LEAVE_ROLLOVER_START_YEAR;
+  const rolloverPrevRecord = isRolloverYear ? prevAnnualBalanceRecord : undefined;
+
+  // Resolve effective entitlement and carry-forward:
+  // For rollover years (>= 2027), carry forward prior year's full-year ending balance (uncapped, including negatives).
+  // Otherwise (or when no prior year exists), use the current record / opening_leave_balance.
+  const effectiveEntitled = useMemo(() => {
+    if (rolloverPrevRecord && employee?.join_date) {
+      return calculateAnnualLeaveEntitlement(employee.join_date, leaveYear);
+    }
+    if (annualBalanceRecord) {
+      return Number(annualBalanceRecord.entitled || 0);
+    }
+    return employee?.join_date ? calculateAnnualLeaveEntitlement(employee.join_date, leaveYear) : 0;
+  }, [annualBalanceRecord, rolloverPrevRecord, employee?.join_date, leaveYear]);
+
+  const effectiveCarriedForward = useMemo(() => {
+    if (rolloverPrevRecord) {
+      const priorYearFullEntitlement = employee?.join_date
+        ? calculateAnnualLeaveEntitlement(employee.join_date, leaveYear - 1, { fullYear: true })
+        : Number(rolloverPrevRecord.entitled || 0);
+      return calculateCarryForwardFromPreviousYear(
+        rolloverPrevRecord,
+        employee?.opening_leave_balance || 0,
+        { targetYear: leaveYear, priorYearFullEntitlement }
+      );
+    }
+    if (annualBalanceRecord) {
+      return Number(annualBalanceRecord.carried_forward || 0);
+    }
+    return Math.round((Number(employee?.opening_leave_balance) || 0) * 10) / 10;
+  }, [annualBalanceRecord, rolloverPrevRecord, employee?.join_date, employee?.opening_leave_balance, leaveYear]);
+
+  const effectiveLapsed = Number(annualBalanceRecord?.lapsed || 0);
+  const effectiveUsed = Number(annualBalanceRecord?.used || 0);
 
   // For settlement validation: check if leave was within original entitlement
   // (balance already deducts this leave, so we need original available = entitled + carried_forward - lapsed)
-  const originalEntitlement = (annualBalanceRecord?.entitled || 0) + (annualBalanceRecord?.carried_forward || 0) - (annualBalanceRecord?.lapsed || 0);
+  const originalEntitlement = Math.round((effectiveEntitled + effectiveCarriedForward - effectiveLapsed) * 10) / 10;
+  const annualBalance = Math.round((originalEntitlement - effectiveUsed) * 10) / 10;
+
+  // Self-heal stale rollover balance row in DB (e.g. a future-year row auto-created with 0 entitlement/carry-forward)
+  useEffect(() => {
+    if (!isOpen || balancesLoading || !annualBalanceRecord?.id || !rolloverPrevRecord) return;
+    const dbEntitled = Number(annualBalanceRecord.entitled || 0);
+    const dbCarried = Number(annualBalanceRecord.carried_forward || 0);
+    if (Math.abs(dbEntitled - effectiveEntitled) <= 0.05 && Math.abs(dbCarried - effectiveCarriedForward) <= 0.05) {
+      return;
+    }
+
+    const syncKey = `${annualBalanceRecord.id}_${effectiveEntitled}_${effectiveCarriedForward}`;
+    if (syncedBalanceRef.current.has(syncKey)) return;
+    syncedBalanceRef.current.add(syncKey);
+
+    const supabase = createClient();
+    if (!supabase) return;
+
+    supabase
+      .from('leave_balances')
+      .update({
+        entitled: effectiveEntitled,
+        carried_forward: effectiveCarriedForward,
+      })
+      .eq('id', annualBalanceRecord.id)
+      .then(({ error }) => {
+        if (!error) {
+          queryClient.invalidateQueries({ queryKey: ['leave_balances'] });
+        }
+      });
+  }, [isOpen, balancesLoading, annualBalanceRecord, rolloverPrevRecord, effectiveEntitled, effectiveCarriedForward, queryClient]);
 
   // Salary calculations
   const basicSalary = Number(employee?.basic_salary || 0);
