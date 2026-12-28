@@ -200,18 +200,19 @@ export function LeaveSettlementWizard({ isOpen, onClose, employees, onProcess, p
     const supabase = createClient();
     if (!supabase) return;
 
-    supabase
-      .from('leave_balances')
-      .update({
-        entitled: effectiveEntitled,
-        carried_forward: effectiveCarriedForward,
-      })
-      .eq('id', annualBalanceRecord.id)
-      .then(({ error }) => {
-        if (!error) {
-          queryClient.invalidateQueries({ queryKey: ['leave_balances'] });
-        }
-      });
+    void (async () => {
+      const { error } = await supabase
+        .from('leave_balances')
+        .update({
+          entitled: effectiveEntitled,
+          carried_forward: effectiveCarriedForward,
+        })
+        .eq('id', annualBalanceRecord.id);
+
+      if (!error) {
+        queryClient.invalidateQueries({ queryKey: ['leave_balances'] });
+      }
+    })();
   }, [isOpen, balancesLoading, annualBalanceRecord, rolloverPrevRecord, effectiveEntitled, effectiveCarriedForward, queryClient]);
 
   // Salary calculations
