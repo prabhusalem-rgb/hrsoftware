@@ -260,7 +260,8 @@ export function useLeaveMutations(companyId: string) {
           // Do not overwrite leave_settled or final_settled if the leave was already settled before approval
           const { data: currentEmp } = await supabase.from('employees').select('status, is_salary_held').eq('id', data.employeeId).single();
           if (currentEmp && currentEmp.status !== 'leave_settled' && currentEmp.status !== 'final_settled') {
-            const empUpdates: any = { status: 'on_leave' };
+            // Clear any stale rejoin_date from a previous leave so payroll doesn't mistake them as already rejoined
+            const empUpdates: any = { status: 'on_leave', rejoin_date: null };
 
             // If this approved leave is unpaid vacation/leave, place salary hold until rejoining
             if (data.leave_type_id) {

@@ -371,6 +371,25 @@ export default function PayrollPage() {
 
       const isSettled = emp.status === 'leave_settled' || hasSettledLeaveThisMonth;
 
+      const isNonSickLeave = (l: any): boolean => {
+        const lt = (leaveTypesData || []).find((t: any) => t.id === l.leave_type_id);
+        const typeName = lt?.name || l.leave_type?.name || '';
+        return !typeName.toLowerCase().includes('sick');
+      };
+
+      // A stored emp.rejoin_date is only valid for this payroll month if it is not in a future month
+      // AND there is no newer open (un-rejoined) approved non-sick leave starting after that rejoin_date.
+      const hasValidRejoinForMonth = (): boolean => {
+        if (!emp.rejoin_date || isAfterEndOfMonth(emp.rejoin_date)) return false;
+        const hasOpenLeaveAfterRejoin = empApprovedLeaves.some((l: any) => {
+          if (!isNonSickLeave(l)) return false;
+          if (l.return_date) return false;
+          if (isAfterEndOfMonth(l.start_date)) return false;
+          return l.start_date > emp.rejoin_date;
+        });
+        return !hasOpenLeaveAfterRejoin;
+      };
+
       if (isSettled) {
         // Exclude from regular payroll ONLY if the settlement is settled
         // If leave settlement date is in a future month, employee was still active in this month
@@ -381,7 +400,7 @@ export default function PayrollPage() {
         if (empApprovedLeaves.length > 0 && empApprovedLeaves.every((l: any) => isAfterEndOfMonth(l.start_date))) {
           return true;
         }
-        if (emp.rejoin_date && !isAfterEndOfMonth(emp.rejoin_date)) {
+        if (hasValidRejoinForMonth()) {
           return true;
         }
         return false;
@@ -404,7 +423,7 @@ export default function PayrollPage() {
         if (hasWorkedThisMonth || hasUnsettledLeaveInMonth) {
           return true;
         }
-        if (emp.rejoin_date && !isAfterEndOfMonth(emp.rejoin_date)) {
+        if (hasValidRejoinForMonth()) {
           return true;
         }
         return false;
@@ -694,8 +713,9 @@ export default function PayrollPage() {
             const overlapsMonth = lStart <= monthEnd && lEnd >= monthStart;
             if (!overlapsMonth) return false;
 
-            // If employee has already rejoined in or before this payroll month, do not hold
-            if (emp.rejoin_date && !isAfterEndOfMonth(emp.rejoin_date)) {
+            // If employee has already rejoined from this unpaid leave in or before this payroll month, do not hold
+            const effectiveReturn = l.return_date || (emp.rejoin_date && emp.rejoin_date >= l.start_date ? emp.rejoin_date : null);
+            if (effectiveReturn && !isAfterEndOfMonth(effectiveReturn)) {
               return false;
             }
             return true;

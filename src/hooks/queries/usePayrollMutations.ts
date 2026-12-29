@@ -365,8 +365,9 @@ export function usePayrollMutations(companyId: string) {
           if (run.type === 'final_settlement') {
             updateData.termination_date = item.settlement_date;
           } else if (run.type === 'leave_settlement') {
-            // Store the leave settlement date to track when vacation payment was made
+            // Store the leave settlement date and clear any stale rejoin_date from a prior leave
             updateData.leave_settlement_date = item.settlement_date;
+            updateData.rejoin_date = null;
           }
           console.log('[processPayroll] Updating employee with:', updateData);
 
